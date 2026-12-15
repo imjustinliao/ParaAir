@@ -21,9 +21,12 @@ struct StreamDriveApp: App {
     }
     var body: some Scene {
         Window("ParaAir", id: "connections") {
-            // Paper behind the title bar too, so the window reads as one surface.
-            DriveHomeView(model: model).containerBackground(Air.paper, for: .window)
-        }.defaultSize(width: 620, height: 640)
+            // One surface under the toolbar too: the valley starts at the window's top edge.
+            DriveHomeView(model: model)
+                .containerBackground(Air.paper, for: .window)
+                .toolbar(removing: .title)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        }.defaultSize(width: 440, height: 580)
         .commands {
             CommandGroup(replacing: .appInfo) {
                 // ParaAir's own About window: the release stage beside the version ("0.1.0 alpha 2"), the build, the legal pages.
@@ -32,18 +35,21 @@ struct StreamDriveApp: App {
             CommandGroup(after: .appInfo) {
                 if model.updater.isAvailable { CheckForUpdatesButton(updater: model.updater) }
             }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.settingsPage = .general; openWindow(id: "storage-settings") }.keyboardShortcut(",")
+            }
             CommandGroup(replacing: .appTermination) {
                 Button("Quit ParaAir") { model.quit() }.keyboardShortcut("q")
             }
         }
-        Window("ParaAir Storage Settings", id: "storage-settings") {
-            ConnectionsView(stateRoot: model.stateRoot, reconnectRequest: $model.pendingReconnectID,
-                            cloudAccount: model.cloudAccount,
-                            onSaved: { model.offerDrive($0) },
-                            onCloudDriveReady: { model.adoptStateRoot($0) })
+        // Opened by other parts of the app as "storage-settings", its name before it held every setting.
+        Window("Settings", id: "storage-settings") {
+            SettingsView(stateRoot: model.stateRoot, reconnectRequest: $model.pendingReconnectID, pageRequest: $model.settingsPage, addStorageRequest: $model.addsStorage,
+                         cloudAccount: model.cloudAccount, home: model.settingsHome(openWindow: openWindow),
+                         onSaved: { model.offerDrive($0) },
+                         onCloudDriveReady: { model.adoptStateRoot($0) })
                 .id(model.stateRoot)
-                .containerBackground(Air.paper, for: .window)
-        }.defaultSize(width: 680, height: 730)
+        }.defaultSize(width: 760, height: 560)
         Window("About ParaAir", id: "about") {
             AboutView().containerBackground(Air.paper, for: .window)
         }
@@ -52,9 +58,7 @@ struct StreamDriveApp: App {
         .restorationBehavior(.disabled)
         .defaultPosition(.center)
         MenuBarExtra {
-            MenuBarPanel(input: model.homeInputs(), details: model.homeDetails(),
-                         connectAutomatically: $model.mountOnLaunch,
-                         actions: model.homeActions(openWindow: openWindow), loginItem: model.loginItem)
+            MenuBarPanel(input: model.homeInputs(), details: model.homeDetails(), actions: model.homeActions(openWindow: openWindow))
                 // Opening the panel is coming to ParaAir: it reads what may have changed in System Settings, joined with
                 // the activation that usually comes with it (MenuModel.handleActivation).
                 .onAppear { model.reload(); model.handleActivation(trigger: "panel") }
@@ -208,6 +212,10 @@ final class MenuModel: ObservableObject {
     @Published var reviewOpen = false
     @Published var resolvingPath: String?
     @Published var pendingReconnectID: String?
+    /// The Settings page a button asked for; the window takes it and clears it.
+    @Published var settingsPage: SettingsPage?
+    /// Setup chose storage of one's own: Settings opens with its steps.
+    @Published var addsStorage = false
     /// A window an external request wants shown (handleExternalURL); the menu bar label opens it.
     @Published var windowRequest: String?
     /// A verified saved connection that has no drive yet (read from public connection records only).
@@ -318,6 +326,7 @@ final class MenuModel: ObservableObject {
         switch (components.host?.lowercased(), components.path) {
         case ("cloud", "/sign-in"):
             AppLog.setup.notice("external request: sign-in")
+            settingsPage = .account
             windowRequest = "storage-settings"
             cloudAccount.signIn(onReady: { [weak self] root in self?.adoptStateRoot(root) })
         case ("drive", "/mount"):
@@ -1567,6 +1576,7 @@ final class MenuModel: ObservableObject {
             if cloudAccount.summaryState == .idle {
                 cloudAccount.reloadSummary()
             } else if cloudAccount.storageStep.offersCheckout {
+                settingsPage = .plan
                 windowRequest = "storage-settings"
                 cloudAccount.presentPlans()
             }
@@ -1740,6 +1750,7 @@ final class MenuModel: ObservableObject {
                 offerStorageStepAfterSetup = false
                 if step.offersCheckout {
                     AppLog.setup.notice("setup offers the free trial: the workspace has no storage yet")
+                    settingsPage = .plan
                     windowRequest = "storage-settings"
                     cloudAccount.presentPlans()
                 }

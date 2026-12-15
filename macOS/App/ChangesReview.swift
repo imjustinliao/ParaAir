@@ -24,39 +24,45 @@ struct ChangesReviewView: View {
     var now = Date()
     let actions: ReviewActions
 
+    /// More files than this scroll.
+    private static let listLimit = 5
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Changes to Review").airDisplay(Air.Size.title).foregroundStyle(Air.ink)
-                Text("These changes can’t upload by themselves. Choose what to keep for each file; until then, your copy stays on this Mac.")
-                    .foregroundStyle(Air.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, Air.Space.xl).padding(.top, 22).padding(.bottom, Air.Space.lg)
-            ScrollView {
-                AirRows {
-                    if decisions.isEmpty {
-                        Label("Nothing left to review.", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Air.quiet)
-                            .airTransition(.item)
-                    } else {
-                        ForEach(decisions) { decision in
-                            ReviewRow(decision: decision, detail: detail(decision), busy: busyPath == decision.path,
-                                      enabled: busyPath == nil, actions: actions)
-                        }
-                    }
+        AirSheet(title: decisions.isEmpty ? "All sorted" : "Choose what to keep", width: 560) {
+            if decisions.isEmpty {
+                Text("Nothing left to review.").foregroundStyle(Air.quiet)
+            } else {
+                Text("These changes can’t upload by themselves. Until you choose, your copy stays on this Mac.")
+                    .foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true)
+                if decisions.count > Self.listLimit {
+                    ScrollView { list }.frame(height: CGFloat(Self.listLimit) * 68 + 34)
+                } else {
+                    list
                 }
-                .padding(.horizontal, Air.Space.xl).padding(.bottom, Air.Space.xl)
             }
-            .airAnimation(AirMotion.settle, value: decisions.map(\.path))
-            HStack {
-                Spacer()
-                Button("Done", action: actions.done).buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, Air.Space.xl).padding(.bottom, 18).padding(.top, 4)
+        } actions: {
+            Button("Done", action: actions.done).buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
         }
-        .airSurface()
-        .frame(width: 640, height: 420)
+        .airAnimation(value: decisions.map(\.path))
+    }
+
+    private var list: some View {
+        AirRows {
+            ForEach(decisions) { decision in
+                ReviewRow(decision: decision, reason: reason(decision), detail: detail(decision), busy: busyPath == decision.path,
+                          enabled: busyPath == nil, actions: actions)
+            }
+        }
+    }
+
+    /// Why the change waits, in a few words.
+    private func reason(_ decision: PendingDecision) -> String {
+        switch decision.kind {
+        case .conflict: "Changed on another device"
+        case .refused(cloud: true): "Your plan is read-only"
+        case .refused(cloud: false): "\(ownerName ?? "Another Mac") took over this drive"
+        case .forbidden: "Your access doesn’t allow this"
+        }
     }
 
     /// Why the change waits, where it is, its size and when it was made.
@@ -81,13 +87,15 @@ struct ChangesReviewView: View {
 
 private struct ReviewRow: View {
     let decision: PendingDecision
+    let reason: String
+    /// The whole story (its folder, size and age), as the row's tooltip.
     let detail: String
     let busy: Bool
     let enabled: Bool
     let actions: ReviewActions
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: decision.kind == .conflict ? "doc.on.doc" : "lock.doc")
                 .font(.title3)
                 .foregroundStyle(Air.attention)
@@ -95,25 +103,27 @@ private struct ReviewRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(decision.name).fontWeight(.medium).foregroundStyle(Air.ink).lineLimit(1).truncationMode(.middle)
-                Text(detail).font(.caption).foregroundStyle(Air.quiet).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(reason).foregroundStyle(Air.quiet).lineLimit(1)
             }
+            .help(detail)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(decision.name). \(detail)")
             Spacer(minLength: 8)
             if busy { ProgressView().controlSize(.small).accessibilityLabel("Working on \(decision.name)") }
             // A change refused to this member may still be welcome as a new file (a folder where members may only
             // create), and can always be kept outside the drive.
             if decision.kind == .conflict || decision.kind == .forbidden {
-                Button("Save My Copy As…") { actions.saveCopy(decision) }
+                Button("Save Copy") { actions.saveCopy(decision) }
             }
             if decision.kind != .conflict {
-                Button("Export My Copy…") { actions.export(decision) }
+                Button("Export") { actions.export(decision) }
             }
             // A fixed slot for the last action, so the actions line up from row to row whichever pair a row offers.
             Button(decision.kind == .conflict ? "Keep Theirs" : "Discard Mine") { actions.discard(decision) }
                 .frame(width: 104, alignment: .trailing)
         }
-        .controlSize(.small)
         .disabled(!enabled)
-        .airTransition(.item)
+        .airArrival()
         .accessibilityElement(children: .contain)
     }
 }

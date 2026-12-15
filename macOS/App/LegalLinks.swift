@@ -31,7 +31,7 @@ enum LegalLinks {
 enum SupportLinks {
     static let email = "support@parafield.ai"
     /// Where Copy Diagnostics is, for the email's last line.
-    static let diagnosticsHint = "To include diagnostics, choose Copy Diagnostics in ParaAir (About ParaAir, or Advanced in the ParaAir window) and paste them here."
+    static let diagnosticsHint = "To include diagnostics, choose Copy Diagnostics in ParaAir (Help in Settings) and paste them here."
 
     /// `mailto:` with the subject and body filled in. Lines end in CRLF and everything outside RFC 3986's unreserved
     /// characters is percent-encoded (RFC 6068), so `&`, `=` and `?` in the version can't end a field early.

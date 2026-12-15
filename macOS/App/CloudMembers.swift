@@ -377,7 +377,7 @@ struct CloudMembersSection: View {
             }
         } header: {
             HStack {
-                Text("Members")
+                Text(workspace.name)
                 Spacer()
                 if model.rules.canManage, model.members != nil {
                     if model.refreshing { ProgressView().controlSize(.small) }
@@ -440,11 +440,11 @@ struct CloudMembersSection: View {
     @ViewBuilder private func seats(_ list: ParaAirCloudMemberList) -> some View {
         if let seats = model.seats {
             VStack(alignment: .leading, spacing: 6) {
-                LabeledContent(list.workspace.name) {
+                LabeledContent("Seats") {
                     Text(seats.line).monospacedDigit()
                 }
                 if let fraction = seats.fraction {
-                    AirMeter(fraction: fraction, tone: seats.full ? Air.attention : Air.ink)
+                    AirMeter(fraction: fraction, tone: seats.full ? Air.attention : Air.accent)
                         .padding(.top, 4)
                 }
             }
@@ -503,7 +503,7 @@ private struct MemberRow: View {
                     .disabled(work != nil)
                 }
                 if rules.canRemove(member) {
-                    Button("Remove…", action: remove)
+                    Button("Remove", action: remove)
                         .controlSize(.small)
                         .disabled(work != nil)
                         .accessibilityLabel("Remove \(member.email)")

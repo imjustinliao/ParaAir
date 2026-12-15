@@ -79,7 +79,7 @@ Unmounting uses Disk Arbitration's non-forced `DADiskUnmount` (a plain `/sbin/um
 
 ## Drive appearance and the Finder sidebar
 
-**Drive appearance…** sets a Finder name and icon without changing the profile name, storage target, state folder or volume UUID. The name is used from the next mount. A custom image (up to 8 MiB) is decoded through ImageIO, reduced to a 256-pixel PNG and saved as `appearance/<profile>.png` in the state folder. The default icon is `ParaAirDriveIcon.png`.
+**Settings > Drive > Customize** sets a Finder name and icon without changing the profile name, storage target, state folder or volume UUID. The name is used from the next mount. A custom image (up to 8 MiB) is decoded through ImageIO, reduced to a 256-pixel PNG and saved as `appearance/<profile>.png` in the state folder. The default icon is `ParaAirDriveIcon.png`.
 
 After a mount is confirmed, the app adds the drive to Finder's Favorites through `LSSharedFileList`. Apple deprecated that API in macOS 10.11, so it is best effort: an app-owned marker records each successful registration, a favorite the user removes stays removed, and **Add to Sidebar** retries. The app does not edit Finder's preferences. Finder may keep showing a generic sidebar icon instead of the drive icon.
 

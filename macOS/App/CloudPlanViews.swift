@@ -21,14 +21,16 @@ struct CloudBillingButtons: View {
     let controls: [CloudBillingPresentation.Control]
     var allowsProminence = true
     var disabled = false
+    /// The first one is what the page is for, whatever the workspace needs.
+    var leads = false
     let perform: (CloudBillingPresentation.Action) -> Void
 
     var body: some View {
         ForEach(controls) { control in
-            if control.prominent && allowsProminence {
-                Button(control.title) { perform(control.action) }.buttonStyle(.airProminent).disabled(disabled)
+            if (control.prominent || leads && control == controls.first) && allowsProminence {
+                AirButton(control.title, label: HomeGlance.button(control)) { perform(control.action) }.buttonStyle(.airProminent).disabled(disabled)
             } else {
-                Button(control.title) { perform(control.action) }.disabled(disabled)
+                AirButton(control.title, label: HomeGlance.button(control)) { perform(control.action) }.disabled(disabled)
             }
         }
     }
@@ -92,7 +94,7 @@ struct CloudPlanSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: Air.Space.xl) {
             if case .opened = model.checkout {
                 opened
             } else if step == .review, let target {
@@ -102,8 +104,8 @@ struct CloudPlanSheet: View {
             }
             LegalLinksRow(pages: LegalLinks.plans)
         }
-        .padding(28)
-        .frame(width: 640, alignment: .leading)
+        .padding(Air.Space.xxl)
+        .frame(width: 600, alignment: .leading)
         .airSurface()
         .onChange(of: model.quote) { _, _ in agrees = false }
         .onChange(of: model.offer) { _, _ in adoptOffer() }
@@ -145,12 +147,9 @@ struct CloudPlanSheet: View {
     }
 
     private func header(_ title: String, _ detail: String?) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ParaAirMark(badge: false).frame(width: 30, height: 30).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).airDisplay(Air.Size.title).foregroundStyle(Air.ink)
-                if let detail { Text(detail).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true) }
-            }
+        VStack(alignment: .leading, spacing: Air.Space.sm) {
+            Text(title).airDisplay(Air.Size.title).foregroundStyle(Air.ink)
+            if let detail { Text(detail).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -168,10 +167,7 @@ struct CloudPlanSheet: View {
 
     @ViewBuilder private var choose: some View {
         if let offer = loadedOffer {
-            header("Choose a ParaAir Cloud plan",
-                   [Self.trialLine(target?.billing?.trialDays),
-                    "Prices in \(offer.currency == "USD" ? "US dollars" : offer.currency), before tax. \(Self.seller(offer))"]
-                .compactMap { $0 }.joined(separator: " "))
+            header("Choose a plan", Self.trialLine(target?.billing?.trialDays))
             if offer.sells(.personal) || offer.sells(.team) {
                 cards(offer)
             } else {
@@ -179,7 +175,7 @@ struct CloudPlanSheet: View {
                 HStack { Spacer(); Button("Close", role: .cancel) { model.closePlans() }.keyboardShortcut(.cancelAction) }
             }
         } else {
-            header("Choose a ParaAir Cloud plan", nil)
+            header("Choose a plan", nil)
             if case .failed(let message) = model.offer {
                 ErrorLine(text: message)
                 HStack {
@@ -187,9 +183,9 @@ struct CloudPlanSheet: View {
                     Button("Cancel", role: .cancel) { model.closePlans() }.keyboardShortcut(.cancelAction)
                     // Refused as too old: trying again gets the same answer; updating is what helps.
                     if CloudAccountModel.asksForUpdate(message), let update = model.updateApp {
-                        Button(HomePresentation.updateActionTitle) { model.closePlans(); update() }.keyboardShortcut(.defaultAction)
+                        Button(HomePresentation.updateActionTitle) { model.closePlans(); update() }.buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
                     } else {
-                        Button("Try Again") { model.loadOffer() }.keyboardShortcut(.defaultAction)
+                        Button("Try Again") { model.loadOffer() }.buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
                     }
                 }
             } else {
@@ -204,9 +200,13 @@ struct CloudPlanSheet: View {
 
     @ViewBuilder private func cards(_ offer: ParaAirCloudBillingOffer) -> some View {
         let priced = offer.unitAmountCents(plan, interval) != nil
-        AirSegmented("Billing period", selection: $interval,
-                      options: [(ParaAirCloudBilling.Interval.month, "Monthly"), (.year, "Yearly")])
-        HStack(alignment: .top, spacing: 12) {
+        HStack(spacing: Air.Space.md) {
+            AirSegmented("Billing period", selection: $interval,
+                         options: [(ParaAirCloudBilling.Interval.month, "Monthly"), (.year, "Yearly")])
+            // Said once, beside the switch, so a card only ever shows the price of the period chosen.
+            if let saving = Self.yearlySaving(offer) { Text(saving).foregroundStyle(Air.quiet) }
+        }
+        HStack(alignment: .top, spacing: Air.Space.lg) {
             PlanCard(option: choice.personal,
                      offer: CloudPlanOffer.card(.personal, interval: interval, seats: 1, available: choice.personal.available, offer: offer),
                      selected: plan == .personal) {
@@ -227,7 +227,7 @@ struct CloudPlanSheet: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         if plan == .team, let target {
-            HStack(spacing: 12) {
+            HStack(spacing: Air.Space.md) {
                 if choice.team.workspaces.count > 1 {
                     AirMenuPicker("Team workspace", selection: $teamWorkspaceID,
                                   value: choice.team.workspaces.first { $0.id == teamWorkspaceID }?.name ?? target.name) {
@@ -239,8 +239,10 @@ struct CloudPlanSheet: View {
                     .font(.callout).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true)
             }
         }
-        HStack {
-            Spacer()
+        HStack(spacing: 10) {
+            Text("\(offer.currency == "USD" ? "US dollars" : offer.currency), before tax. \(Self.seller(offer))")
+                .font(.callout).foregroundStyle(Air.quiet)
+            Spacer(minLength: Air.Space.md)
             Button("Cancel", role: .cancel) { model.closePlans() }
                 .keyboardShortcut(.cancelAction)
             Button("Continue") {
@@ -253,6 +255,18 @@ struct CloudPlanSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(target == nil || !priced)
         }
+        .controlSize(.large)
+    }
+
+    /// "Save up to 17% yearly", from the offer's own prices; nil when no plan is sold both ways for less by the year.
+    static func yearlySaving(_ offer: ParaAirCloudBillingOffer) -> String? {
+        let shares = [ParaAirCloudBilling.Plan.personal, .team].compactMap { plan -> Double? in
+            guard let saving = offer.yearlySavingsCents(plan), saving > 0, let month = offer.unitAmountCents(plan, .month), month > 0 else { return nil }
+            return Double(saving) / Double(month * 12)
+        }
+        // Rounded down: never more than a plan really saves.
+        guard let best = shares.max().map({ Int($0 * 100) }), best > 0 else { return nil }
+        return Set(shares.map { Int($0 * 100) }).count > 1 ? "Save up to \(best)% yearly" : "Save \(best)% yearly"
     }
 
     // MARK: Review
@@ -326,10 +340,10 @@ struct CloudPlanSheet: View {
         if terms.summary.isEmpty {
             fullTerms(terms)
         } else {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Air.Space.md) {
                 ForEach(Array(terms.summary.enumerated()), id: \.offset) { index, line in
                     Text(line)
-                        .fontWeight(index == 0 ? .medium : .regular)
+                        .font(index == 0 ? .title3.weight(.semibold) : .body)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -427,20 +441,21 @@ struct CloudPlanSheet: View {
         }
         HStack(spacing: 10) {
             if !paid {
-                if model.paymentWaitTimedOut { Button("Check Again", action: model.checkPaymentAgain) }
-                Button("Open Payment Page Again", action: model.reopenCheckout)
-                Button("Start Over…") { confirmingStartOver = true }
+                if model.paymentWaitTimedOut { AirButton("Check Again", label: "Check", action: model.checkPaymentAgain) }
+                Button("Reopen Page", action: model.reopenCheckout)
+                Button("Start Over") { confirmingStartOver = true }
             }
             Spacer()
             Button("Done") { model.closePlans() }
                 .buttonStyle(.airProminent)
                 .keyboardShortcut(.defaultAction)
         }
+        .controlSize(.large)
     }
 }
 
-/// One plan as a selectable card. Rows sit on the same lines in both cards: name, size, size caption, price,
-/// price detail, then a fixed-height footer (the seat stepper, or why the plan can't be chosen).
+/// One plan as a selectable card: its name, one price for the period chosen, what it holds, then the seat stepper or why
+/// it can't be chosen. Rows sit on the same lines in both cards.
 private struct PlanCard<Footer: View>: View {
     let option: CloudPlanChoice.Option
     let offer: CloudPlanOffer
@@ -448,45 +463,57 @@ private struct PlanCard<Footer: View>: View {
     let select: () -> Void
     @ViewBuilder let footer: () -> Footer
 
+    /// "1 TB of storage for you", "3 TB shared by the team": the seats are on the stepper below.
+    private var holds: String {
+        let seats = offer.sizeCaption.range(of: ", shared by the team")
+        return offer.sizeCaption.hasPrefix("per seat") || seats == nil ? "\(offer.size) \(offer.sizeCaption)" : "\(offer.size) shared by the team"
+    }
+
     var body: some View {
-        let ink = option.available ? Air.ink : Air.quiet
         let chosen = selected && option.available
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(offer.name).font(.system(size: 14, weight: .medium)).foregroundStyle(ink)
-                Spacer(minLength: 8)
-                Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(chosen ? Air.ink : Air.quiet)
+        // "$10 per month" as a figure and its unit; words such as "Not available yet" stay words.
+        let price = offer.price.range(of: " per ").map { (figure: String(offer.price[..<$0.lowerBound]), unit: String(offer.price[$0.lowerBound...])) }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(offer.name).font(.headline)
+                Spacer(minLength: Air.Space.sm)
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(chosen ? AnyShapeStyle(Air.accent) : AnyShapeStyle(.tertiary))
                     .accessibilityHidden(true)
             }
-            Text(offer.size)
-                .airDisplay(Air.Size.figure)
-                .monospacedDigit()
-                .foregroundStyle(ink)
-                .padding(.top, 2)
-            Text(offer.sizeCaption).font(.callout).foregroundStyle(Air.quiet).lineLimit(1)
-            Text(offer.price)
-                .font(.system(size: 16, weight: .medium))
-                .tracking(-0.2)
-                .monospacedDigit()
-                .foregroundStyle(ink)
-                .padding(.top, 10)
-            Text(offer.detail).font(.callout).foregroundStyle(Air.quiet).lineLimit(1)
-            Group {
-                if let reason = option.reason {
-                    Label(reason, systemImage: "info.circle").font(.callout).foregroundStyle(Air.quiet).lineLimit(2)
+            HStack(alignment: .firstTextBaseline, spacing: Air.Space.xs) {
+                if let price {
+                    Text(price.figure).font(.airFigure)
+                    Text(price.unit.trimmingCharacters(in: .whitespaces)).foregroundStyle(Air.quiet)
                 } else {
-                    footer()
+                    Text(offer.price).font(.title3)
                 }
             }
-            .frame(minHeight: 30, alignment: .bottomLeading)
-            .padding(.top, 8)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(height: 40, alignment: .bottomLeading)
+            .padding(.top, Air.Space.md)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(holds)
+                // The other period's price belongs to the switch above, not to this card, and one seat's price is the price.
+                if option.reason == nil, !offer.detail.hasPrefix("Or "), offer.detail != "\(price?.figure ?? "") per seat" { Text(offer.detail) }
+            }
+            .foregroundStyle(Air.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, Air.Space.lg)
+            Spacer(minLength: Air.Space.lg)
+            if let reason = option.reason {
+                Text(reason).font(.callout).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true)
+            } else {
+                footer()
+            }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .opacity(option.available ? 1 : 0.6)
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 190, maxHeight: .infinity, alignment: .topLeading)
         .background(AirSurface())
         .overlay(RoundedRectangle(cornerRadius: Air.Radius.sheet, style: .continuous)
-            .strokeBorder(Air.ink, lineWidth: 1.5).opacity(chosen ? 1 : 0))
+            .strokeBorder(Air.accent, lineWidth: 2).opacity(chosen ? 1 : 0))
         .airAnimation(AirMotion.hover, value: chosen)
         .contentShape(RoundedRectangle(cornerRadius: Air.Radius.sheet, style: .continuous))
         .onTapGesture { if option.available { select() } }

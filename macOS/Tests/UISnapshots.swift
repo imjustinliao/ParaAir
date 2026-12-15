@@ -25,6 +25,8 @@ struct UISnapshots {
         failures += checkUpdateGate()
         failures += checkUpdateRequired()
         failures += checkButtonHeights()
+        failures += checkGlance()
+        failures += checkReconnect()
         failures += checkLegalLinks()
         failures += checkLaunchGaps()
         failures += checkAppearanceSetting()
@@ -34,20 +36,26 @@ struct UISnapshots {
         for (name, input) in homeScenarios {
             for appearance in [NSAppearance.Name.aqua, .darkAqua]
             where appearance == .aqua || name.hasPrefix("1-") || name.hasPrefix("5-") || name.hasPrefix("9-") || name.hasPrefix("26-") {
-                let view = DriveHomeContent(input: input, details: details(for: input),
-                                            connectAutomatically: .constant(true), actions: HomeActions())
-                // Several drives make a longer window; render all of it.
-                try render(view, size: CGSize(width: 620, height: input.otherDrives.isEmpty ? 680 : 860), appearance: appearance,
+                let view = DriveHomeContent(input: input, details: details(for: input), actions: HomeActions(), skipsWelcome: true)
+                try render(view, size: CGSize(width: 440, height: 580), appearance: appearance,
                            to: output.appendingPathComponent("home-\(name)-\(suffix(appearance)).png"))
             }
+        }
+        // Setup's first screen, before its first question.
+        let firstRun = Dictionary(uniqueKeysWithValues: homeScenarios)["24-turn-on-first"]!
+        UserDefaults.standard.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain([SetupView.welcomedKey: false], forName: UserDefaults.argumentDomain)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try render(DriveHomeContent(input: firstRun, details: details(for: firstRun), actions: HomeActions()),
+                       size: CGSize(width: 440, height: 580), appearance: appearance,
+                       to: output.appendingPathComponent("home-0-welcome-\(suffix(appearance)).png"))
         }
         for (name, input) in homeScenarios
         where ["1-first-run", "3-turn-on", "5-connected", "6-connected-sign-in", "10-cloud-quota-blocked", "11-cloud-signed-out",
                "14-cloud-past-due", "15-cloud-read-only", "16-cloud-pending-deletion", "17-owned-elsewhere",
                "19-uploads-failing", "20-conflicts", "22-cloud-no-storage", "26-drives-one-needs-sign-in", "28-drives-all-blocked",
                "29-drives-connecting", "31-drives-switch-off", "38-cloud-update-required", "39-drives-update-required", "41-cloud-start-trial"].contains(name) {
-            let view = MenuBarPanel(input: input, details: details(for: input),
-                                    connectAutomatically: .constant(true), actions: HomeActions())
+            let view = MenuBarPanel(input: input, details: details(for: input), actions: HomeActions())
             // Dark too for the states people see most: the menu bar panel follows the system appearance.
             for appearance in [NSAppearance.Name.aqua, .darkAqua]
             where appearance == .aqua || ["1-first-run", "5-connected", "6-connected-sign-in", "11-cloud-signed-out", "19-uploads-failing",
@@ -72,11 +80,11 @@ struct UISnapshots {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("paraair-ui-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let vault = MemoryVault()
-        try render(ConnectionsView(stateRoot: root, vault: vault), size: CGSize(width: 680, height: 760), appearance: .aqua,
+        try render(SettingsView(stateRoot: root, pageRequest: .constant(.storage), vault: vault), size: CGSize(width: 760, height: 560), appearance: .aqua,
                    to: output.appendingPathComponent("storage-empty-light.png"))
         try seedConnections(root: root, vault: vault)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            try render(ConnectionsView(stateRoot: root, vault: vault), size: CGSize(width: 680, height: 860), appearance: appearance,
+            try render(SettingsView(stateRoot: root, pageRequest: .constant(.storage), vault: vault), size: CGSize(width: 760, height: 560), appearance: appearance,
                        to: output.appendingPathComponent("storage-saved-\(suffix(appearance)).png"))
         }
         failures += try renderCloudStorage(output: output)
@@ -110,7 +118,7 @@ struct UISnapshots {
         return failures
     }
 
-    /// More > Appearance: Match System by default, Light and Dark force the app's appearance, and an unknown stored value
+    /// Settings > General > Look: Match System by default, Light and Dark force the app's appearance, and an unknown stored value
     /// falls back to Match System.
     static func checkAppearanceSetting() -> [String] {
         var failures: [String] = []
@@ -150,7 +158,7 @@ struct UISnapshots {
         let tricky = SupportLinks.helpEmail(version: AppVersionText(title: "1.0 & more=yes?", build: nil), system: "x")
         expect(!tricky.absoluteString.dropFirst("mailto:".count).contains("& more") && tricky.query?.components(separatedBy: "&").count == 2,
                "a version can't add fields to the email")
-        expect(SupportButtons.line(.copied)?.hasPrefix("Diagnostics copied") == true && SupportButtons.line(.idle) == nil, "copying says it worked")
+        expect(DiagnosticsRow.line(.copied)?.hasPrefix("Diagnostics copied") == true && DiagnosticsRow.line(.idle) == nil, "copying says it worked")
 
         // Sign Out Anyway: the waiting files stay on this Mac, and only those that are waiting, need the sign-in or are being
         // retried resume uploading after signing in again. Conflicts, a full plan, another Mac or a role still need review.
@@ -293,7 +301,7 @@ struct UISnapshots {
                     CloudPlanChoice.notSold(.team), CloudSignOutText.message(UploadActivity(waiting: 1, conflicts: 2)), CloudAccountDeletionText.waitingUploads(2) ?? "",
                     CloudBillingPresentation.teamPlanNotSold,
                     SupportLinks.diagnosticsHint]
-        copy += [SupportButtons.CopyState.working, .copied, .failed].compactMap(SupportButtons.line)
+        copy += [DiagnosticsRow.CopyState.working, .copied, .failed].compactMap(DiagnosticsRow.line)
         expect(!copy.joined(separator: "\n").contains("\u{2014}"), "new copy avoids em dashes")
         return failures
     }
@@ -676,12 +684,12 @@ struct UISnapshots {
         func signedIn(_ name: String, drive: Bool) throws -> URL {
             try seedSignedIn(base.appendingPathComponent(name, isDirectory: true), vault: vault, drive: drive)
         }
-        let size = CGSize(width: 680, height: 760)
+        let size = CGSize(width: 760, height: 560)
 
         let signedOutRoot = base.appendingPathComponent("signed-out", isDirectory: true)
         let signedOut = model(signedOutRoot, summary: .success(fixtureMe(stored: 0)))
         if signedOut.phase != .signedOut { failures.append("a configured build without an account is signed out") }
-        try render(ConnectionsView(stateRoot: signedOutRoot, vault: MemoryVault(), cloudAccount: signedOut), size: size,
+        try render(SettingsView(stateRoot: signedOutRoot, pageRequest: .constant(.account), vault: MemoryVault(), cloudAccount: signedOut), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-signed-out-light.png"))
 
         let readyRoot = try signedIn("signed-in", drive: true)
@@ -690,7 +698,7 @@ struct UISnapshots {
             ready.reloadSummary()
             settle { ready.summaryState == .loaded }
             if ready.summaryState != .loaded || ready.hasDrive == false { failures.append("signed-in fixture loads its summary and drive") }
-            try render(ConnectionsView(stateRoot: readyRoot, vault: MemoryVault(), cloudAccount: ready), size: size,
+            try render(SettingsView(stateRoot: readyRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: ready), size: size,
                        appearance: appearance, to: output.appendingPathComponent("storage-cloud-signed-in-\(suffix(appearance)).png"))
         }
 
@@ -701,7 +709,7 @@ struct UISnapshots {
         if case .choosingDrive(let drives) = choosing.phase, drives.count == 2 {} else {
             failures.append("Create Drive… lists the account's drives")
         }
-        try render(ConnectionsView(stateRoot: chooseRoot, vault: MemoryVault(), cloudAccount: choosing), size: size,
+        try render(SettingsView(stateRoot: chooseRoot, pageRequest: .constant(.account), vault: MemoryVault(), cloudAccount: choosing), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-choose-drive-light.png"))
 
         let throttledRoot = try signedIn("throttled", drive: true)
@@ -709,7 +717,7 @@ struct UISnapshots {
                                                                          throttled: true)))
         throttled.reloadSummary()
         settle { throttled.summaryState == .loaded }
-        try render(ConnectionsView(stateRoot: throttledRoot, vault: MemoryVault(), cloudAccount: throttled), size: size,
+        try render(SettingsView(stateRoot: throttledRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: throttled), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-throttled-light.png"))
 
         // A real loopback PKCE listener; the sign-in link is shown but never opened or fetched.
@@ -719,9 +727,26 @@ struct UISnapshots {
         signing.signIn()
         settle { signing.authorizationURL != nil }
         if signing.phase != .signingIn || signing.authorizationURL == nil { failures.append("sign-in shows the browser link while waiting") }
-        try render(ConnectionsView(stateRoot: signingRoot, vault: MemoryVault(), cloudAccount: signing), size: size,
+        try render(SettingsView(stateRoot: signingRoot, pageRequest: .constant(.account), vault: MemoryVault(), cloudAccount: signing), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-signing-in-light.png"))
         signing.cancelSignIn()
+
+        // The same from setup's own window: it shows the sign-in, starting one doesn't end it, and closing the window does.
+        let setupRoot = base.appendingPathComponent("setup-sign-in", isDirectory: true)
+        let setupAccount = model(setupRoot, summary: .success(fixtureMe(stored: 0)))
+        setupAccount.openDefaultBrowserAutomatically = false
+        let first = Dictionary(uniqueKeysWithValues: homeScenarios)["1-first-run"]!
+        let setup = DriveHomeContent(input: first, details: details(for: first), actions: HomeActions(),
+                                     cloud: SetupCloud(account: setupAccount, driveReady: { _ in }, chosen: true), skipsWelcome: true)
+        try render(setup, size: CGSize(width: 440, height: 580), appearance: .aqua, to: output.appendingPathComponent("home-setup-sign-in-light.png"))
+        let setupWindow = host(setup)
+        setupAccount.signIn()
+        settle { setupAccount.authorizationURL != nil }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        if setupAccount.phase != .signingIn { failures.append("setup keeps a sign-in it started: \(setupAccount.phase)") }
+        setupWindow.contentView = nil; setupWindow.close()
+        settle { setupAccount.phase != .signingIn }
+        if setupAccount.phase == .signingIn { failures.append("closing setup ends its sign-in") }
 
         // This build refuses loopback HTTP, so sign-in fails before any request.
         let refusedRoot = base.appendingPathComponent("refused", isDirectory: true)
@@ -730,7 +755,10 @@ struct UISnapshots {
         refused.signIn()
         settle { if case .failed = refused.phase { return true } else { return false } }
         if case .failed = refused.phase {} else { failures.append("a refused service address fails sign-in") }
-        try render(ConnectionsView(stateRoot: refusedRoot, vault: MemoryVault(), cloudAccount: refused), size: size,
+        try render(DriveHomeContent(input: first, details: details(for: first), actions: HomeActions(),
+                                    cloud: SetupCloud(account: refused, driveReady: { _ in }, chosen: true), skipsWelcome: true),
+                   size: CGSize(width: 440, height: 580), appearance: .aqua, to: output.appendingPathComponent("home-setup-sign-in-failed-light.png"))
+        try render(SettingsView(stateRoot: refusedRoot, pageRequest: .constant(.account), vault: MemoryVault(), cloudAccount: refused), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-sign-in-failed-light.png"))
 
         let unavailableRoot = try signedIn("unavailable", drive: true)
@@ -738,7 +766,7 @@ struct UISnapshots {
         unavailable.reloadSummary()
         settle { unavailable.summaryState == .failed }
         if unavailable.summaryState != .failed { failures.append("a failing summary loader ends in the failed state") }
-        try render(ConnectionsView(stateRoot: unavailableRoot, vault: MemoryVault(), cloudAccount: unavailable), size: size,
+        try render(SettingsView(stateRoot: unavailableRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: unavailable), size: size,
                    appearance: .aqua, to: output.appendingPathComponent("storage-cloud-usage-unavailable-light.png"))
         settle { unavailable.summaryState == .failed }
         if unavailable.summaryState != .failed { failures.append("usage stays unavailable after Storage Settings appears") }
@@ -894,7 +922,7 @@ struct UISnapshots {
         let vault = MemoryVault()
         let dependencies = EngineOpenDependencies(cloudVault: vault, cloudConfiguration: .ephemeral,
                                                   cloudPolicy: .init(allowsLoopbackHTTP: false))
-        let size = CGSize(width: 680, height: 1080)
+        let size = CGSize(width: 760, height: 760)
         let timeout = DriveError(ETIMEDOUT, "ParaAir Cloud did not respond in time. The address may have been added: check members list",
                                  disposition: .ambiguous)
         func loaded(_ members: CloudMembersModel) -> Bool { if case .loaded = members.list { return true } else { return false } }
@@ -917,7 +945,7 @@ struct UISnapshots {
         }
         func snap(_ cloud: CloudAccountModel, _ name: String, _ appearances: [NSAppearance.Name] = [.aqua]) throws {
             for appearance in appearances {
-                try render(ConnectionsView(stateRoot: cloud.stateRoot, vault: MemoryVault(), cloudAccount: cloud), size: size,
+                try render(SettingsView(stateRoot: cloud.stateRoot, pageRequest: .constant(.members), vault: MemoryVault(), cloudAccount: cloud), size: size,
                            appearance: appearance, to: output.appendingPathComponent("storage-members-\(name)-\(suffix(appearance)).png"))
             }
         }
@@ -1134,8 +1162,8 @@ struct UISnapshots {
         func busyDone(_ deletion: CloudAccountDeletionModel) { settle { !deletion.busy }; settle { deletion.state != .loading } }
         func storage(_ cloud: CloudAccountModel, _ name: String, _ appearances: [NSAppearance.Name] = [.aqua]) throws {
             for appearance in appearances {
-                try render(ConnectionsView(stateRoot: cloud.stateRoot, vault: MemoryVault(), cloudAccount: cloud),
-                           size: CGSize(width: 680, height: 760), appearance: appearance,
+                try render(SettingsView(stateRoot: cloud.stateRoot, pageRequest: .constant(.account), vault: MemoryVault(), cloudAccount: cloud),
+                           size: CGSize(width: 760, height: 560), appearance: appearance,
                            to: output.appendingPathComponent("storage-deletion-\(name)-\(suffix(appearance)).png"))
             }
         }
@@ -1191,8 +1219,8 @@ struct UISnapshots {
         home.cloudUsage?.accountDeletion = CloudAccountDeletionText.homeNotice(scheduled.deleteAfter, timeZone: deletionUTC)
         let notices = HomePresentation.make(home).notices
         expect(notices.contains { $0.id == "account-deletion" && $0.tone == .attention }, "the home window shows the scheduled deletion")
-        try render(DriveHomeContent(input: home, details: details(for: home), connectAutomatically: .constant(true), actions: HomeActions()),
-                   size: CGSize(width: 620, height: 680), appearance: .aqua,
+        try render(DriveHomeContent(input: home, details: details(for: home), actions: HomeActions()),
+                   size: CGSize(width: 440, height: 580), appearance: .aqua,
                    to: output.appendingPathComponent("home-33-account-deletion-light.png"))
 
         // What hasn't uploaded is counted in every drive of the account this Mac knows, not only the selected folder's
@@ -1399,8 +1427,8 @@ struct UISnapshots {
         for (name, me) in storage {
             let cloud = try model("storage-\(name)", SummaryBox(me), recorder: BillingRecorder())
             for appearance in name == "active" || name == "past-due" ? [NSAppearance.Name.aqua, .darkAqua] : [.aqua] {
-                try render(ConnectionsView(stateRoot: cloud.stateRoot, vault: MemoryVault(), cloudAccount: cloud),
-                           size: CGSize(width: 680, height: 800), appearance: appearance,
+                try render(SettingsView(stateRoot: cloud.stateRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: cloud),
+                           size: CGSize(width: 760, height: 560), appearance: appearance,
                            to: output.appendingPathComponent("storage-billing-\(name)-\(suffix(appearance)).png"))
             }
         }
@@ -1481,8 +1509,8 @@ struct UISnapshots {
                                  recorder: BillingRecorder(), offer: managedOffer)
         expect(fromTeam.planChoiceAvailable && fromTeam.billing.controls.isEmpty
                && fromTeam.billing.notice?.text == CloudBillingPresentation.teamUnavailable, "a team drive doesn't offer the Personal-only sheet")
-        try render(ConnectionsView(stateRoot: fromTeam.stateRoot, vault: MemoryVault(), cloudAccount: fromTeam),
-                   size: CGSize(width: 680, height: 800), appearance: .aqua, to: output.appendingPathComponent("storage-billing-team-not-sold-light.png"))
+        try render(SettingsView(stateRoot: fromTeam.stateRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: fromTeam),
+                   size: CGSize(width: 760, height: 560), appearance: .aqua, to: output.appendingPathComponent("storage-billing-team-not-sold-light.png"))
 
         // Team seats follow the members list when it arrives after the terms loaded: the sheet asks for the terms again
         // for those seats (the box unticks), and leaves seats the person set alone (review 2026-11-26).
@@ -1607,8 +1635,8 @@ struct UISnapshots {
         wrong.perform(.managePlan)
         settle { wrong.message != nil }
         expect(wrong.message == refusedText && wrongRecorder.opened.isEmpty, "a checkout host in a portal reply is refused")
-        try render(ConnectionsView(stateRoot: wrong.stateRoot, vault: MemoryVault(), cloudAccount: wrong),
-                   size: CGSize(width: 680, height: 800), appearance: .aqua,
+        try render(SettingsView(stateRoot: wrong.stateRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: wrong),
+                   size: CGSize(width: 760, height: 560), appearance: .aqua,
                    to: output.appendingPathComponent("storage-billing-portal-refused-light.png"))
 
         // A service from before billing: Manage Plan… opens its plan page; nothing to choose.
@@ -1635,8 +1663,8 @@ struct UISnapshots {
         expect(once.billing.controls.map(\.title) == ["Finish Payment…"], "an open payment page is offered again, not a new plan choice")
         expect(once.billing.notice?.text == "A payment page is open for this workspace. Your plan shows here once the payment goes through.",
                "Storage Settings says a payment page is open")
-        try render(ConnectionsView(stateRoot: once.stateRoot, vault: MemoryVault(), cloudAccount: once),
-                   size: CGSize(width: 680, height: 800), appearance: .aqua,
+        try render(SettingsView(stateRoot: once.stateRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: once),
+                   size: CGSize(width: 760, height: 560), appearance: .aqua,
                    to: output.appendingPathComponent("storage-billing-payment-open-light.png"))
         once.perform(.choosePlan)
         expect(once.planSheetPresented && once.checkout == .opened(stripeCheckout), "the reopened sheet shows the open payment page")
@@ -1676,8 +1704,8 @@ struct UISnapshots {
         unresolved.perform(.managePlan)
         settle { !unresolved.billingBusy }
         expect(unresolvedRecorder.opened.isEmpty, "Manage Plan… opens nothing for an unresolved workspace")
-        try render(ConnectionsView(stateRoot: unresolved.stateRoot, vault: MemoryVault(), cloudAccount: unresolved),
-                   size: CGSize(width: 680, height: 800), appearance: .aqua,
+        try render(SettingsView(stateRoot: unresolved.stateRoot, pageRequest: .constant(.plan), vault: MemoryVault(), cloudAccount: unresolved),
+                   size: CGSize(width: 760, height: 560), appearance: .aqua,
                    to: output.appendingPathComponent("storage-billing-unresolved-light.png"))
         // A profile that saved its workspace needs no lookup, even after the drive is gone.
         let saved = try model("saved-workspace", SummaryBox(twoWorkspaces), recorder: BillingRecorder(), workspaceID: nil, profileWorkspaceID: teamID)
@@ -2579,7 +2607,7 @@ struct UISnapshots {
 
     // MARK: Open at login
 
-    /// The toggle beside "Connect the drive when ParaAir opens", from a fixture status.
+    /// The toggle beside "Connect when ParaAir opens", from a fixture status.
     /// Nothing here reaches ServiceManagement, System Settings or the app's preferences.
     @MainActor
     static func renderLoginItem(output: URL) throws {
@@ -2588,42 +2616,53 @@ struct UISnapshots {
         for (name, status) in states {
             let model = LoginItemModel(service: FixtureLoginItemService(status), rememberChoice: {})
             for appearance in name == "approval" ? [NSAppearance.Name.aqua, .darkAqua] : [.aqua] {
-                try render(DriveHomeContent(input: input, details: details(for: input), connectAutomatically: .constant(true),
-                                            actions: HomeActions(), loginItem: model),
-                           size: CGSize(width: 620, height: 680), appearance: appearance,
-                           to: output.appendingPathComponent("home-login-\(name)-\(suffix(appearance)).png"))
+                try renderSettings(.general, input, loginItem: model, appearance: appearance,
+                                   to: output.appendingPathComponent("settings-login-\(name)-\(suffix(appearance)).png"))
             }
-            try render(MenuBarPanel(input: input, details: details(for: input), connectAutomatically: .constant(true),
-                                    actions: HomeActions(), loginItem: model),
-                       size: nil, appearance: .aqua, to: output.appendingPathComponent("menu-login-\(name)-light.png"))
         }
         let refused = FixtureLoginItemService(.notRegistered)
         refused.failsChanges = true
         let failed = LoginItemModel(service: refused, rememberChoice: {})
         failed.setEnabled(true)
-        try render(DriveHomeContent(input: input, details: details(for: input), connectAutomatically: .constant(true),
-                                    actions: HomeActions(), loginItem: failed),
-                   size: CGSize(width: 620, height: 680), appearance: .aqua,
-                   to: output.appendingPathComponent("home-login-failed-light.png"))
+        try renderSettings(.general, input, loginItem: failed, appearance: .aqua, to: output.appendingPathComponent("settings-login-failed-light.png"))
         // A gentle update reminder in the home window and the menu bar panel.
         var ready = input; ready.updateTitle = "ParaAir 0.1.0 alpha 3"
         var install = HomeActions(); install.checkForUpdates = {}
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            try render(DriveHomeContent(input: ready, details: details(for: ready), connectAutomatically: .constant(true), actions: install),
-                       size: CGSize(width: 620, height: 680), appearance: appearance,
+            try render(DriveHomeContent(input: ready, details: details(for: ready), actions: install),
+                       size: CGSize(width: 440, height: 580), appearance: appearance,
                        to: output.appendingPathComponent("home-update-ready-\(suffix(appearance)).png"))
         }
-        try render(MenuBarPanel(input: ready, details: details(for: ready), connectAutomatically: .constant(true), actions: install),
+        try render(MenuBarPanel(input: ready, details: details(for: ready), actions: install),
                    size: nil, appearance: .aqua, to: output.appendingPathComponent("menu-update-ready-light.png"))
-        // Advanced open: the version with its release stage, Check for Updates and the automatic check setting.
-        var updates = HomeActions(); updates.checkForUpdates = {}
-        var versioned = details(for: input); versioned.version = "0.1.0 alpha 2 (161)"
+        // Every page of Settings that shows the app's own values; the ParaAir Cloud and storage pages render with their models.
+        var indexed = input; indexed.indexBackup = IndexBackupLine(value: "Backed up 12 minutes ago", problem: nil)
+        for page in [SettingsPage.general, .drive, .advanced, .help] {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                try renderSettings(page, indexed, loginItem: LoginItemModel(service: FixtureLoginItemService(.enabled), rememberChoice: {}),
+                                   appearance: appearance, to: output.appendingPathComponent("settings-\(page.rawValue)-\(suffix(appearance)).png"))
+            }
+        }
+        // The sheets the home window opens: how to fix a drive that didn't connect, and everything that needs attention.
+        let scenarios = Dictionary(uniqueKeysWithValues: homeScenarios)
+        for (name, scenario) in [("fix", "36-couldnt-connect"), ("details", "6-connected-sign-in")] {
+            let home = scenarios[scenario]!, full = HomePresentation.make(home)
+            try render(DetailsSheet(presentation: full, glance: .make(full, home), actions: HomeActions()), size: nil, appearance: .aqua,
+                       to: output.appendingPathComponent("sheet-\(name)-light.png"))
+        }
+        var troubled = scenarios["20-conflicts"]!; troubled.otherCopies = ["/Users/maya/Downloads/ParaAir.app"]
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            try render(DriveHomeContent(input: input, details: versioned, connectAutomatically: .constant(true), actions: updates,
-                                        loginItem: LoginItemModel(service: FixtureLoginItemService(.enabled), rememberChoice: {}),
-                                        checkUpdatesAutomatically: .constant(true), startsWithAdvancedOpen: true),
-                       size: CGSize(width: 620, height: 900), appearance: appearance,
-                       to: output.appendingPathComponent("home-advanced-updates-\(suffix(appearance)).png"))
+            try render(AttentionSheet(items: HomeGlance.make(.make(troubled), troubled).items, actions: HomeActions()), size: nil,
+                       appearance: appearance, to: output.appendingPathComponent("sheet-attention-\(suffix(appearance)).png"))
+        }
+        // Adding storage: the choice, then each kind's form.
+        for provider in [nil] + ConnectionProvider.allCases.map(Optional.some) {
+            let model = ConnectionsModel(stateRoot: FileManager.default.temporaryDirectory, vault: MemoryVault())
+            if let provider { model.selectProvider(provider) }
+            for appearance in provider == nil || provider == .cloudflareR2 ? [NSAppearance.Name.aqua, .darkAqua] : [.aqua] {
+                try render(AddStorageSheet(model: model, chosen: provider != nil), size: nil, appearance: appearance,
+                           to: output.appendingPathComponent("add-storage-\(provider?.rawValue ?? "choose")-\(suffix(appearance)).png"))
+            }
         }
         // "Use Existing Drive…": the picker and the takeover confirmation, as NSAlert lays them out.
         let now = Date(timeIntervalSince1970: 2_000_000_000)
@@ -2636,15 +2675,18 @@ struct UISnapshots {
         try renderAlert(RecoverDrivePrompt.takeOverAlert("Studio Mac used this drive 2 hours ago. Quit ParaAir there first, or take the drive over: "
             + "Studio Mac then stops changing it, and changes made there since the last backup stay on that Mac."),
                         to: output.appendingPathComponent("recover-take-over-light.png"))
-        // Advanced on a drive whose index is on this Mac: when it was last backed up into the bucket.
-        var indexed = input; indexed.indexBackup = IndexBackupLine(value: "Backed up 12 minutes ago", problem: nil)
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            try render(DriveHomeContent(input: indexed, details: versioned, connectAutomatically: .constant(true), actions: updates,
-                                        loginItem: LoginItemModel(service: FixtureLoginItemService(.enabled), rememberChoice: {}),
-                                        checkUpdatesAutomatically: .constant(true), startsWithAdvancedOpen: true),
-                       size: CGSize(width: 620, height: 940), appearance: appearance,
-                       to: output.appendingPathComponent("home-advanced-index-backup-\(suffix(appearance)).png"))
-        }
+    }
+
+    @MainActor
+    static func renderSettings(_ page: SettingsPage, _ input: HomeInputs, loginItem: LoginItemModel, appearance: NSAppearance.Name, to url: URL) throws {
+        var actions = HomeActions(); actions.checkForUpdates = {}
+        var shown = details(for: input); shown.version = "0.1.0 alpha 2 (161)"
+        let home = SettingsHome(input: input, details: shown, actions: actions, connectAutomatically: .constant(true), loginItem: loginItem,
+                                checkUpdatesAutomatically: .constant(true))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("paraair-ui-settings-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try render(SettingsView(stateRoot: root, pageRequest: .constant(page), vault: MemoryVault(), home: home), size: CGSize(width: 760, height: 560),
+                   appearance: appearance, to: url)
     }
 
     /// How upload records become notices: failing only past the policy, Cloud's own notices
@@ -2706,17 +2748,63 @@ struct UISnapshots {
         try bitmap.representation(using: .png, properties: [:])?.write(to: url)
     }
 
-    /// The ink button sits beside outlined ones in a row, so both take the capsule height for their control size.
+    /// Reconnecting asks for what the connection was made with: a Cloudflare one signs in, keys are typed again.
+    @MainActor
+    static func checkReconnect() -> [String] {
+        var failures: [String] = []
+        let model = ConnectionsModel(stateRoot: FileManager.default.temporaryDirectory, vault: MemoryVault())
+        model.reconnect(StorageConnection(provider: .cloudflareR2, name: "Studio R2", state: .needsSignIn, bucket: "studio-footage"))
+        if model.cloudflareAccess != .browser || model.reconnectTarget == nil { failures.append("reconnect: a Cloudflare sign-in connection signs in again") }
+        model.abandon()
+        if model.reconnectTarget != nil { failures.append("reconnect: closing the sheet ends the reconnect") }
+        model.reconnect(StorageConnection(provider: .backblazeB2, name: "Archive B2", state: .disconnected, bucket: "archive-b2",
+                                          endpoint: "https://s3.us-west-004.backblazeb2.com", region: "us-west-004"))
+        if model.provider != .backblazeB2 || model.endpoint.isEmpty || model.bucketName != "archive-b2" { failures.append("reconnect: B2 keeps its bucket and endpoint") }
+        return failures
+    }
+
+    /// The glance layer shortens what is shown, never what is known: every state's and notice's full wording stays one
+    /// click away, no action is dropped or changed, and titles and buttons stay short.
+    static func checkGlance() -> [String] {
+        var failures: [String] = []
+        func expect(_ condition: Bool, _ message: String) { if !condition { failures.append("glance: " + message) } }
+        func bare(_ text: String) -> String { text.trimmingCharacters(in: ["."]) }
+        for (name, input) in homeScenarios {
+            let full = HomePresentation.make(input), glance = HomeGlance.make(full, input)
+            let reachable = [glance.title, glance.line, glance.more, glance.note].compactMap { $0 }
+                + glance.items.flatMap { [$0.title, $0.more].compactMap { $0 } } + full.drives.compactMap(\.issue)
+            for notice in full.notices {
+                expect(reachable.contains { $0.contains(bare(HomeGlance.named(notice.text))) || HomeGlance.named(notice.text).hasSuffix(HomeGlance.named($0)) }, "\(name): \(notice.id) is reachable")
+                if notice.action != nil { expect(glance.items.contains { $0.id == notice.id && $0.action == notice.action }, "\(name): \(notice.id) keeps its action") }
+            }
+            // With several drives the rows below say what their summary would.
+            if [.attention, .problem].contains(full.status.tone), full.drives.isEmpty || full.showsPrimary {
+                expect(reachable.contains { $0.contains(bare(HomeGlance.named(full.status.detail))) }, "\(name): the state's full wording is reachable")
+            }
+            if full.drives.isEmpty { expect(glance.title.count <= 24, "\(name): “\(glance.title)” is a few words") }
+            expect((glance.line ?? "").count <= 52, "\(name): “\(glance.line ?? "")” is one short line")
+            for (action, title) in [(full.primary.action, full.primary.title)] + full.notices.compactMap({ notice in notice.action.map { ($0, notice.actionTitle ?? "") } }) {
+                expect(HomeGlance.button(action, title).label.split(separator: " ").count <= 2, "\(name): \(title) is one or two words")
+            }
+        }
+        var afterUpdate = Dictionary(uniqueKeysWithValues: homeScenarios)["44-off-after-update"]!
+        expect(HomeGlance.make(.make(afterUpdate), afterUpdate).isNextStep && afterUpdate.hasDrive, "an existing drive whose switch went off gets the one-question screen")
+        afterUpdate.renewalError = "Couldn’t renew."
+        expect(HomeGlance.make(.make(afterUpdate), afterUpdate).items.first { $0.id == "renewal" }?.pageExplains == false, "a page that doesn't repeat a message isn't opened instead of it")
+        expect(HomeGlance.split("One. Two.").first == "One." && HomeGlance.split("One. Two.").rest == "Two." && HomeGlance.split("One.").rest == nil, "sentences split")
+        return failures
+    }
+
+    /// The main button sits beside glass ones in a row, so both take the same height at every control size.
     @MainActor
     static func checkButtonHeights() -> [String] {
         var failures: [String] = []
         for (name, size) in [("small", ControlSize.small), ("regular", .regular), ("large", .large), ("extraLarge", .extraLarge)] {
-            let ink = NSHostingView(rootView: Button("Open System Settings") {}.buttonStyle(.airProminent).controlSize(size)).fittingSize.height
-            let outline = NSHostingView(rootView: Button("Check Again") {}.buttonStyle(.airOutline).controlSize(size)).fittingSize.height
-            let expected = AirButtonMetrics(size).height
-            if ink != expected || outline != expected {
-                failures.append("button height (\(name)): ink \(ink), outline \(outline), expected \(expected)")
+            func height(_ style: some PrimitiveButtonStyle) -> CGFloat {
+                NSHostingView(rootView: Button("Open System Settings") {}.buttonStyle(style).controlSize(size)).fittingSize.height
             }
+            let main = height(.airProminent), glass = height(.airGlass)
+            if main != glass || main < 16 { failures.append("button height (\(name)): main \(main), glass \(glass)") }
         }
         return failures
     }

@@ -10,11 +10,8 @@ struct DriveHomeView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        DriveHomeContent(input: model.homeInputs(), details: model.homeDetails(),
-                         connectAutomatically: $model.mountOnLaunch,
-                         actions: model.homeActions(openWindow: openWindow), loginItem: model.loginItem,
-                         checkUpdatesAutomatically: model.updater.isAvailable
-                            ? Binding(get: { model.updater.automaticallyChecks }, set: { model.updater.automaticallyChecks = $0 }) : nil)
+        DriveHomeContent(input: model.homeInputs(), details: model.homeDetails(), actions: model.homeActions(openWindow: openWindow),
+                         cloud: SetupCloud(account: model.cloudAccount) { model.adoptStateRoot($0) })
         // Activation is handled once for the whole app (MenuModel.observeActivation); opening the window only checks
         // when no check finished a moment ago.
         .task { await model.refreshExtensionStatus(trigger: "window-open", coalesce: true) }
@@ -93,19 +90,29 @@ extension MenuModel {
                            canChangeStateFolder: !mounting && !creatingDrive)
     }
 
+    /// What Settings' own pages show and do: the home window's values and actions, and the switches kept there.
+    func settingsHome(openWindow: OpenWindowAction) -> SettingsHome {
+        SettingsHome(input: homeInputs(), details: homeDetails(), actions: homeActions(openWindow: openWindow),
+                     connectAutomatically: Binding(get: { self.mountOnLaunch }, set: { self.mountOnLaunch = $0 }), loginItem: loginItem,
+                     checkUpdatesAutomatically: updater.isAvailable
+                        ? Binding(get: { self.updater.automaticallyChecks }, set: { self.updater.automaticallyChecks = $0 }) : nil)
+    }
+
     func homeActions(openWindow: OpenWindowAction) -> HomeActions {
         let profile = profiles.first
         func show(_ id: String) { openWindow(id: id); NSApp.activate(ignoringOtherApps: true) }
         let perform: (HomePresentation.Action) -> Void = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .addStorage: show("storage-settings")
+            // The window asks where the files are; its answer opens Settings where that is needed (addStorage below).
+            case .addStorage: show("connections")
             case .createDrive: self.createDriveFromReadyConnection()
             case .signInAgain:
                 // Read now: a drive row may have just made another folder the selected one.
                 let profile = self.profiles.first
                 // ParaAir Cloud signs in from its own section; only saved connections reopen a form.
                 if profile?.backend != .paraairCloud { self.pendingReconnectID = profile?.connectionID }
+                self.settingsPage = profile?.backend == .paraairCloud ? .account : .storage
                 show("storage-settings")
             case .openSystemSettings: self.openExtensionSettings()
             case .openLoginItems: self.openVolumesApproval()
@@ -115,6 +122,7 @@ extension MenuModel {
                 show("connections")
                 self.reviewOpen = true
             case .choosePlan:
+                self.settingsPage = .plan
                 show("storage-settings")
                 self.cloudAccount.perform(.choosePlan)
             case .showOtherCopies: self.showOtherCopies()
@@ -125,6 +133,15 @@ extension MenuModel {
         }
         return HomeActions(
             perform: perform,
+            addStorage: { [weak self] focus in
+                self?.settingsPage = focus == .cloud ? .account : .storage
+                self?.addsStorage = focus == .own && self?.readyConnection == nil
+                show("storage-settings")
+            },
+            openSettings: { [weak self] page in
+                self?.settingsPage = page
+                show("storage-settings")
+            },
             // Another folder's drive: Open in Finder and Connect act on it where it is; Sign In Again… makes its folder
             // the selected one first, then takes the selected drive's sign-in route.
             drive: { [weak self] id, action in
@@ -148,7 +165,6 @@ extension MenuModel {
                 if self.extensionState != .enabled { Task { await self.checkExtensionAgain() } }
             },
             showHome: { show("connections") },
-            openStorageSettings: { show("storage-settings") },
             editAppearance: { [weak self] in
                 show("connections")
                 self?.appearanceOpen = true
@@ -165,6 +181,7 @@ extension MenuModel {
             },
             quit: { [weak self] in self?.quit() },
             billing: { [weak self] action in
+                self?.settingsPage = .plan
                 show("storage-settings")
                 self?.cloudAccount.perform(action)
             },

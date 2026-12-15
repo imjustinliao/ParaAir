@@ -2,36 +2,23 @@ import SwiftUI
 import AppKit
 import StreamDriveCore
 
-/// The first section of Storage Settings. Plan and usage figures come only from
-/// `/v1/me`: the plan size leads, the used amount and its bar support it, and a failed
-/// summary shows a message and Retry instead of zeros. The billing lines, notice and
-/// buttons follow the plan size; choosing a plan opens CloudPlanSheet (presented by
-/// ConnectionsView, outside the form rows).
+/// The ParaAir Cloud account on this Mac: signing in, choosing the drive to show, and the account itself. Settings' Account
+/// page, and setup's sign-in step. The plan and its usage have their own page (CloudPlanPage).
 struct CloudAccountSection: View {
     @ObservedObject var model: CloudAccountModel
     var onDriveReady: (URL) -> Void = { _ in }
     @State private var finderName = CloudDriveSetup.defaultFinderName
 
     var body: some View {
-        AirSection {
+        VStack(alignment: .leading, spacing: Air.Space.section) {
             switch model.phase {
-            case .notConfigured:
-                Text("ParaAir Cloud isn’t available in this build.")
-                    .foregroundStyle(Air.quiet)
-            case .signedOut:
-                signedOut(error: nil)
-            case .failed(let error):
-                signedOut(error: error)
-            case .signingIn:
-                signingIn
-            case .choosingDrive(let drives):
-                choosing(drives)
-            case .signedIn(let account):
-                signedIn(account)
+            case .notConfigured: Text("ParaAir Cloud isn’t available in this build.").foregroundStyle(Air.quiet)
+            case .signedOut: signedOut(error: nil)
+            case .failed(let error): signedOut(error: error)
+            case .signingIn: signingIn
+            case .choosingDrive(let drives): choosing(drives)
+            case .signedIn(let account): signedIn(account)
             }
-            if model.policy.allowsLoopbackHTTP { developerAddress }
-        } header: {
-            Text("ParaAir Cloud")
         }
         .sheet(isPresented: Binding(get: { model.deletion.sheetPresented }, set: { if !$0 { model.deletion.closeSheet() } })) {
             CloudAccountDeletionSheet(model: model.deletion, pendingUploads: model.accountPendingUploads)
@@ -41,80 +28,85 @@ struct CloudAccountSection: View {
     // MARK: Signed out
 
     @ViewBuilder private func signedOut(error: String?) -> some View {
-        Text("Storage from Parafield Inc. No buckets or keys to set up.")
-            .fixedSize(horizontal: false, vertical: true)
-        if let error { ErrorLine(text: error) }
-        Toggle("Open the sign-in page in my default browser", isOn: $model.openDefaultBrowserAutomatically)
-        HStack(spacing: 10) {
-            Button("Sign In to ParaAir Cloud…") { model.signIn(onReady: onDriveReady) }
-                .controlSize(.large)
+        VStack(spacing: Air.Space.xl) {
+            VStack(spacing: Air.Space.sm) {
+                Text("Storage that’s ready to use").font(.headline)
+                Text("No buckets or keys to set up. From Parafield Inc.")
+                    .foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.center)
+            Button("Sign In") { model.signIn(onReady: onDriveReady) }
+                .controlSize(.extraLarge)
                 .buttonStyle(.airProminent)
                 .disabled(model.isBusy || model.baseURL == nil)
+            if let error { ErrorLine(text: error) }
+            if let message = model.message { ErrorLine(text: message) }
+            Toggle("Open my browser automatically", isOn: $model.openDefaultBrowserAutomatically)
+                .toggleStyle(.checkbox).fixedSize().foregroundStyle(Air.quiet)
+            LegalLinksRow(pages: LegalLinks.signIn)
         }
-        if let message = model.message { ErrorLine(text: message) }
-        LegalLinksRow(pages: LegalLinks.signIn)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Air.Space.lg)
     }
 
     @ViewBuilder private var signingIn: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
+        VStack(spacing: Air.Space.xl) {
+            ProgressView()
             Text(model.openDefaultBrowserAutomatically ? "Finish signing in to ParaAir Cloud in your browser."
                  : "Open the sign-in link below in the browser you want to use.")
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if let url = model.authorizationURL {
+                VStack(alignment: .leading, spacing: Air.Space.sm) {
+                    HStack {
+                        BrowserSignInLinkField(value: url.absoluteString)
+                        Button("Copy Link", action: model.copyAuthorizationLink)
+                    }
+                    Text("Paste this link into the browser profile you want to sign in with.").font(.callout).foregroundStyle(Air.quiet)
+                }
+            }
             Button("Cancel", action: model.cancelSignIn)
         }
-        if let url = model.authorizationURL {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Browser sign-in link").font(.caption)
-                HStack {
-                    BrowserSignInLinkField(value: url.absoluteString)
-                    Button("Copy Link", action: model.copyAuthorizationLink)
-                }
-                Text("Paste this link into the browser profile you want to sign in with.")
-                    .font(.caption).foregroundStyle(Air.quiet)
-            }
-        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Air.Space.lg)
     }
 
     // MARK: Drive choice
 
     @ViewBuilder private func choosing(_ drives: [ParaAirCloudDrive]) -> some View {
         if let email = model.choosingAccountEmail {
-            LabeledContent("Account") { Text(email).textSelection(.enabled) }
+            Text("Signed in as \(email)").foregroundStyle(Air.quiet).textSelection(.enabled)
         }
-        Text(drives.isEmpty ? "Create a drive to see ParaAir Cloud in Finder on this Mac."
-             : "Choose the drive to show in Finder on this Mac, or create a new one.")
-            .foregroundStyle(Air.quiet)
-            .fixedSize(horizontal: false, vertical: true)
-        LabeledContent {
+        AirFieldRow(title: "Name in Finder", note: drives.isEmpty ? nil : "A new drive uses this name too.") {
             TextField("Name in Finder", text: $finderName, prompt: Text(CloudDriveSetup.defaultFinderName))
-                .labelsHidden()
-                .airField(width: 300)
-        } label: {
-            Text("Name in Finder")
-            Text("A new drive uses this name too.")
         }
-        ForEach(drives) { drive in
-            LabeledContent {
-                Button("Use This Drive") { model.useDrive(drive, finderName: finderName, onReady: onDriveReady) }
-                    .disabled(model.isBusy)
-                    .accessibilityLabel("Use \(drive.name)")
-            } label: {
-                Text(drive.name)
-                Text(drive.writable ? "Created " + drive.createdAt.formatted(date: .long, time: .omitted) : "Read only")
+        if !drives.isEmpty {
+            AirSection {
+                ForEach(drives) { drive in
+                    LabeledContent {
+                        Button("Use") { model.useDrive(drive, finderName: finderName, onReady: onDriveReady) }
+                            .disabled(model.isBusy)
+                            .accessibilityLabel("Use \(drive.name)")
+                    } label: {
+                        Text(drive.name)
+                        Text(drive.writable ? "Created " + drive.createdAt.formatted(date: .long, time: .omitted) : "Read only")
+                    }
+                }
+            } header: {
+                Text("Your drives")
             }
         }
+        if let message = model.message { ErrorLine(text: message) }
         HStack(spacing: 10) {
+            if model.isBusy { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            Button("Cancel", action: model.cancelDriveChoice).disabled(model.isBusy)
             if drives.isEmpty {
                 Button("Create Drive") { create() }.buttonStyle(.airProminent).disabled(model.isBusy)
             } else {
-                Button("Create Drive") { create() }.disabled(model.isBusy)
+                Button("New Drive") { create() }.disabled(model.isBusy)
             }
-            Button("Cancel", action: model.cancelDriveChoice).disabled(model.isBusy)
-            if model.isBusy { ProgressView().controlSize(.small) }
         }
-        if let message = model.message { ErrorLine(text: message) }
+        .controlSize(.large)
     }
 
     private func create() {
@@ -124,113 +116,168 @@ struct CloudAccountSection: View {
     // MARK: Signed in
 
     @ViewBuilder private func signedIn(_ account: CloudAccount) -> some View {
-        let usage = CloudUsagePresentation.make(model.workspace, state: model.presentationState)
-        let billing = model.billing
-        LabeledContent("Account") { Text(account.email).textSelection(.enabled) }
-        if let used = usage.usedLine {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(usage.planLine)
-                    .airDisplay(Air.Size.figure)
-                    .monospacedDigit()
-                    .foregroundStyle(Air.ink)
-                if let scope = usage.scopeLine {
-                    Text(scope).font(.callout).foregroundStyle(Air.quiet)
-                }
-                Text(used)
-                    .font(.callout).monospacedDigit()
-                    .foregroundStyle(Air.quiet)
-                if let fraction = usage.fraction {
-                    AirMeter(fraction: fraction, tone: fraction >= 1 ? Air.attention : Air.ink)
-                        .padding(.top, 6)
-                }
-            }
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .combine)
-            if usage.retainedLine != nil || usage.transferLine != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let retained = usage.retainedLine { Text(retained) }
-                    if let transfer = usage.transferLine { Text(transfer) }
-                }
-                .font(.callout).monospacedDigit()
-                .foregroundStyle(Air.quiet)
-            }
-            if let notice = usage.notice {
-                NoticeRow(notice: .init(id: "throttled", text: notice, tone: .attention))
-            }
-            CloudBillingRows(billing: billing)
-            if let note = billing.planNote {
-                Text(note).font(.caption).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true)
-            }
-            if let notice = billing.notice { NoticeRow(notice: notice) }
-        } else if usage.unpaid {
-            // No storage until a free trial or plan starts: say so, and let the notice and button below lead.
-            Text(usage.planLine)
-                .airDisplay(Air.Size.figure)
-                .foregroundStyle(Air.ink)
-                .padding(.vertical, 6)
-            if let notice = billing.notice { NoticeRow(notice: notice) }
-        } else {
-            HStack(spacing: 10) {
-                if model.presentationState == .failed {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Air.attention)
-                        .accessibilityHidden(true)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-                Text(usage.planLine).foregroundStyle(Air.quiet)
-                if model.presentationState == .failed {
-                    Button("Retry") { model.reloadSummary() }
-                }
-            }
-        }
-        // Outside the plan and usage rows, so a scheduled deletion can be cancelled whatever the summary shows.
+        // First, so a scheduled deletion can be cancelled whatever else shows.
         CloudAccountDeletionBanner(model: model.deletion)
-        AirFlow {
-            if !model.hasDrive {
-                Button("Create Drive…", action: model.chooseDrive)
-                    .buttonStyle(.airProminent)
+        AirSection {
+            LabeledContent {
+                Button("Sign Out", action: model.requestSignOut)
                     .disabled(model.isBusy)
-            }
-            CloudBillingButtons(controls: billing.controls, allowsProminence: model.hasDrive,
-                                disabled: model.isBusy || model.billingBusy, perform: model.perform)
-            if model.deletion.canRequest {
-                Button("Delete Account…", action: model.presentDeletion)
-                    .disabled(model.isBusy || model.deletion.busy)
-            }
-            Button("Sign Out…", action: model.requestSignOut)
-                .disabled(model.isBusy)
-                .confirmationDialog("Sign out of ParaAir Cloud?", isPresented: $model.signOutRequested,
-                                    titleVisibility: .visible) {
-                    if pendingCount > 0 {
-                        Button("Upload First") { model.signOut(uploadFirst: true) }
-                        Button("Sign Out Anyway", role: .destructive) { model.signOut(uploadFirst: false) }
-                    } else {
-                        Button("Sign Out", role: .destructive) { model.signOut(uploadFirst: false) }
+                    .confirmationDialog("Sign out of ParaAir Cloud?", isPresented: $model.signOutRequested,
+                                        titleVisibility: .visible) {
+                        if pendingCount > 0 {
+                            Button("Upload First") { model.signOut(uploadFirst: true) }
+                            Button("Sign Out Anyway", role: .destructive) { model.signOut(uploadFirst: false) }
+                        } else {
+                            Button("Sign Out", role: .destructive) { model.signOut(uploadFirst: false) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(CloudSignOutText.message(model.pendingUploads))
                     }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(CloudSignOutText.message(model.pendingUploads))
+            } label: {
+                Text(account.email).textSelection(.enabled)
+                Text("Signed in")
+            }
+            if !model.hasDrive {
+                LabeledContent {
+                    Button("Create Drive", action: model.chooseDrive).buttonStyle(.airProminent).disabled(model.isBusy)
+                } label: {
+                    Text("No drive on this Mac")
+                    Text("Create one, or choose a drive you already have.")
                 }
-            if model.isBusy || model.billingBusy { ProgressView().controlSize(.small) }
+            }
         }
+        if model.deletion.canRequest {
+            AirSection {
+                LabeledContent {
+                    Button("Delete", role: .destructive, action: model.presentDeletion)
+                        .disabled(model.isBusy || model.deletion.busy)
+                        .accessibilityLabel("Delete Account")
+                } label: {
+                    Text("Delete account")
+                    Text("You’ll see what happens to your files first.")
+                }
+            }
+        }
+        if model.isBusy || model.billingBusy { ProgressView().controlSize(.small) }
         if let message = model.message { ErrorLine(text: message) }
     }
 
     private var pendingCount: Int { model.pendingUploads?.total ?? 0 }
+}
 
-    // MARK: Developer builds
+/// Settings' Plan page: what is used, what is paid for, and the one thing the plan needs, first. Every figure comes from
+/// `/v1/me`; a failed summary says so and offers Retry instead of zeros. Choosing a plan opens CloudPlanSheet.
+struct CloudPlanPage: View {
+    @ObservedObject var model: CloudAccountModel
 
-    private var developerAddress: some View {
-        DisclosureGroup("Developer service address") {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Service address", text: $model.developerAddress, prompt: Text("http://127.0.0.1:8787"))
-                    .airField()
-                Text("This build may use a local ParaAir Cloud service. The address is saved in this state folder only.")
-                    .font(.caption).foregroundStyle(Air.quiet)
-                Button("Save Address", action: model.saveDeveloperAddress)
-                    .disabled(model.isBusy)
+    var body: some View {
+        let usage = CloudUsagePresentation.make(model.workspace, state: model.presentationState)
+        let billing = model.billing
+        // The notice's own fix sits with it; what is left over is below the figures.
+        let fixes = billing.notice == nil ? [] : billing.controls.filter { $0.prominent || $0.action == .choosePlan }
+        if usage.unpaid {
+            unpaid(usage, billing)
+        } else {
+            page(usage, billing, fixes: fixes)
+        }
+    }
+
+    /// No storage until a free trial or plan starts: an invitation, not a warning.
+    private func unpaid(_ usage: CloudUsagePresentation, _ billing: CloudBillingPresentation) -> some View {
+        let (first, rest) = HomeGlance.split(billing.notice?.text ?? usage.planLine)
+        return VStack(spacing: Air.Space.xl) {
+            VStack(spacing: Air.Space.sm) {
+                Text(first).font(.headline)
+                if let rest { Text(rest).foregroundStyle(Air.quiet) }
             }
-            .padding(.top, 8)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                CloudBillingButtons(controls: billing.controls, allowsProminence: true, disabled: model.isBusy || model.billingBusy, leads: true, perform: model.perform)
+                if model.billingBusy { ProgressView().controlSize(.small) }
+            }
+            .controlSize(.extraLarge)
+            if let message = model.message { ErrorLine(text: message) }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Air.Space.xxl)
+    }
+
+    private func page(_ usage: CloudUsagePresentation, _ billing: CloudBillingPresentation, fixes: [CloudBillingPresentation.Control]) -> some View {
+        VStack(alignment: .leading, spacing: Air.Space.section) {
+            if let notice = billing.notice {
+                let (first, rest) = HomeGlance.split(notice.text)
+                AirNotice(tone: notice.tone, title: first, text: rest) {
+                    CloudBillingButtons(controls: fixes, disabled: model.isBusy || model.billingBusy, perform: model.perform)
+                }
+            }
+            if let notice = usage.notice { AirNotice(tone: .attention, title: notice) { EmptyView() } }
+            if let used = usage.usedSize, let size = usage.planSize {
+                VStack(alignment: .leading, spacing: Air.Space.lg) {
+                    HStack(alignment: .firstTextBaseline, spacing: Air.Space.sm) {
+                        Text(used).font(.airFigure)
+                        Text("of \(size) used").font(.title3).foregroundStyle(Air.quiet)
+                    }
+                    if let fraction = usage.fraction {
+                        AirMeter(fraction: fraction, tone: fraction >= 1 ? Air.attention : Air.accent)
+                    }
+                    if let scope = usage.scopeLine { Text(scope).foregroundStyle(Air.quiet) }
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                HStack(spacing: 10) {
+                    if model.presentationState != .failed { ProgressView().controlSize(.small) }
+                    Text(usage.planLine).foregroundStyle(Air.quiet)
+                    if model.presentationState == .failed { Button("Retry") { model.reloadSummary() } }
+                }
+            }
+            if usage.usedSize != nil {
+                AirSection {
+                    CloudBillingRows(billing: billing)
+                    if let retained = usage.retainedLine { PlanFact(text: retained) }
+                    if let transfer = usage.transferLine { PlanFact(text: transfer) }
+                } footer: {
+                    if let note = billing.planNote { Text(note) }
+                }
+            }
+            let rest = billing.controls.filter { !fixes.contains($0) }
+            if !rest.isEmpty {
+                AirFlow(spacing: 10) {
+                    CloudBillingButtons(controls: rest, allowsProminence: model.hasDrive, disabled: model.isBusy || model.billingBusy, perform: model.perform)
+                    if model.billingBusy { ProgressView().controlSize(.small) }
+                }
+                .controlSize(.large)
+            }
+            if let message = model.message { ErrorLine(text: message) }
+        }
+    }
+}
+
+/// "Kept for recovery: 3.1 GB (deleted files stay 30 days)" as a row: the name, then its value.
+private struct PlanFact: View {
+    let text: String
+
+    var body: some View {
+        if let colon = text.range(of: ": ") {
+            LabeledContent(String(text[..<colon.lowerBound]), value: String(text[colon.upperBound...]))
+        } else {
+            Text(text)
+        }
+    }
+}
+
+/// Local builds only: the address of a ParaAir Cloud service on this Mac.
+struct CloudDeveloperAddress: View {
+    @ObservedObject var model: CloudAccountModel
+
+    var body: some View {
+        AirSection {
+            AirFieldRow(title: "Service address", note: "This build may use a local ParaAir Cloud service. The address is saved in this state folder only.") {
+                TextField("Service address", text: $model.developerAddress, prompt: Text("http://127.0.0.1:8787"))
+            }
+            Button("Save", action: model.saveDeveloperAddress).disabled(model.isBusy)
+        } header: {
+            Text("Developer")
         }
     }
 }
