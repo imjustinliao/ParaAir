@@ -38,19 +38,3 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         NSApplication.shared.appearance = value.appearanceName.flatMap(NSAppearance.init(named:))
     }
 }
-
-/// "Appearance" in the More menu: Match System, Light or Dark, with a checkmark on the current one.
-struct AppearanceMenu: View {
-    @AppStorage(AppAppearance.defaultsKey) private var stored = AppAppearance.system.rawValue
-
-    var body: some View {
-        Picker("Appearance", selection: Binding(
-            get: { AppAppearance(rawValue: stored) ?? .system },
-            set: { value in
-                stored = value.rawValue
-                AppAppearance.apply(value)
-            })) {
-            ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
-        }
-    }
-}

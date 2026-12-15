@@ -98,13 +98,10 @@ final class LoginItemModel: ObservableObject {
     }
 }
 
-/// The switch beside "Connect the drive when ParaAir opens": a row in the home window's
-/// card, a compact row in the menu bar panel.
+/// The switch beside "Connect when ParaAir opens", in Settings. Where macOS wants the change made in System Settings, its
+/// note says so and the button beside it goes there.
 struct LoginItemToggle: View {
-    enum Style { case form, panel }
-
     @ObservedObject var model: LoginItemModel
-    var style: Style = .form
 
     static let title = "Open ParaAir at login"
     static let approvalNote = "Allowed in System Settings only."
@@ -115,36 +112,18 @@ struct LoginItemToggle: View {
         model.needsApproval ? Self.approvalNote : model.changeFailed ? Self.failureNote : nil
     }
 
-    private var isOn: Binding<Bool> {
-        Binding(get: { model.isOn }, set: { model.setEnabled($0) })
-    }
-
     var body: some View {
-        switch style {
-        case .form:
-            Toggle(Self.title, isOn: isOn)
-                .disabled(model.needsApproval)
-            if let note {
-                LabeledContent {
-                    Button(Self.settingsButton, action: model.openSystemSettings).controlSize(.small)
-                } label: {
-                    Text(note).foregroundStyle(Air.quiet)
-                }
+        if let note {
+            LabeledContent {
+                AirButton(Self.settingsButton, label: "Allow", action: model.openSystemSettings)
+                Toggle(Self.title, isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.mini).disabled(model.needsApproval)
+            } label: {
+                Text(Self.title)
+                Text(note)
             }
-        case .panel:
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(Self.title, isOn: isOn)
-                    .disabled(model.needsApproval)
-                if let note {
-                    // Stacked: the panel is too narrow for the note and the button on one line.
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(note).font(.callout).foregroundStyle(Air.quiet)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button(Self.settingsButton, action: model.openSystemSettings)
-                            .controlSize(.small)
-                    }
-                }
-            }
+        } else {
+            Toggle(Self.title, isOn: Binding(get: { model.isOn }, set: { model.setEnabled($0) }))
         }
     }
 }

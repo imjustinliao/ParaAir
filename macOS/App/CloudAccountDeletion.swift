@@ -302,7 +302,7 @@ final class CloudAccountDeletionModel: ObservableObject {
     }
 }
 
-/// The scheduled deletion in Storage Settings: the date and Cancel Deletion.
+/// The scheduled deletion on Settings' Account page: the date and Cancel Deletion.
 struct CloudAccountDeletionBanner: View {
     @ObservedObject var model: CloudAccountDeletionModel
 
@@ -315,19 +315,9 @@ struct CloudAccountDeletionBanner: View {
     }
 
     private func banner(_ scheduled: ParaAirCloudAccountDeletion.Request) -> some View {
-        Group {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Label {
-                    Text(CloudAccountDeletionText.banner(scheduled))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Air.attention)
-                }
-                Spacer(minLength: 0)
-                Button("Cancel Deletion", action: model.cancel).disabled(model.busy)
-            }
-            .font(.callout)
+        let (first, rest) = HomeGlance.split(HomeGlance.named(CloudAccountDeletionText.banner(scheduled)))
+        return AirNotice(tone: .attention, title: first, text: rest) {
+            Button("Cancel Deletion", action: model.cancel).disabled(model.busy)
         }
     }
 }
@@ -338,11 +328,14 @@ struct CloudAccountDeletionSheet: View {
     /// Files waiting to upload to the account's drives on this Mac, when known.
     var pendingUploads: Int?
 
+    /// Something has to change before the account can be deleted: then only that is asked, and the rest waits until it is done.
+    private var blockers: [String] {
+        guard case .loaded(let status) = model.state else { return [] }
+        return status.blockers.map { CloudAccountDeletionText.blocker($0, in: status) }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Delete your ParaAir Cloud account?")
-                .airDisplay(Air.Size.title).foregroundStyle(Air.ink)
-                .fixedSize(horizontal: false, vertical: true)
+        AirSheet(title: blockers.isEmpty ? "Delete your ParaAir Cloud account?" : "Before you can delete your account", width: 480) {
             switch model.state {
             case .idle, .loading:
                 HStack(spacing: 10) {
@@ -355,71 +348,64 @@ struct CloudAccountDeletionSheet: View {
                 ErrorLine(text: message)
                 Button("Try Again") { model.refresh() }
             case .loaded(let status):
-                details(status)
+                if blockers.isEmpty { details(status) } else { blocked }
             }
             if let message = model.message { ErrorLine(text: message) }
             LegalLinksRow(pages: [LegalLinks.cloudTerms, LegalLinks.privacy])
-            HStack(spacing: 10) {
-                if model.busy { ProgressView().controlSize(.small) }
-                Spacer()
+        } actions: {
+            if model.busy { ProgressView().controlSize(.small) }
+            if blockers.isEmpty {
                 Button("Cancel", action: model.closeSheet)
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.busy)
                 Button("Delete Account", role: .destructive, action: model.request)
                     .buttonStyle(.airProminent)
                     .disabled(!model.canConfirm)
+            } else {
+                Button("Close", action: model.closeSheet).keyboardShortcut(.cancelAction).disabled(model.busy)
             }
         }
-        .padding(28)
-        .frame(width: 520)
-        .airSurface()
+    }
+
+    private var blocked: some View {
+        VStack(alignment: .leading, spacing: Air.Space.lg) {
+            ForEach(Array(blockers.enumerated()), id: \.offset) { index, blocker in
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    AirRowSymbol(name: "\(min(index + 1, 50)).circle.fill", color: Air.accent)
+                    Text(blocker).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 
     @ViewBuilder private func details(_ status: ParaAirCloudAccountDeletion) -> some View {
         if !status.workspaces.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            AirRows {
                 ForEach(status.workspaces) { workspace in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workspace.name).fontWeight(.medium)
-                        Text(CloudAccountDeletionText.workspace(workspace)).font(.callout).foregroundStyle(Air.quiet)
+                    LabeledContent {
+                        EmptyView()
+                    } label: {
+                        Text(workspace.name)
+                        Text(CloudAccountDeletionText.workspace(workspace))
                     }
                 }
             }
         }
         Text("Deleting the account ends its plans at once. Unused paid time is not refunded. Your email address, sign-ins and invitations are deleted too. Billing records stay, as the Privacy Policy says.")
-            .font(.callout).foregroundStyle(Air.quiet)
+            .foregroundStyle(Air.quiet)
             .fixedSize(horizontal: false, vertical: true)
         if let waiting = CloudAccountDeletionText.waitingUploads(pendingUploads) {
-            Label {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                AirRowSymbol(name: "exclamationmark.triangle.fill", color: Air.attention)
                 Text(waiting).fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Air.attention)
             }
-            .font(.callout)
         }
-        if status.blockers.isEmpty {
-            Text(CloudAccountDeletionText.grace(status.graceDays))
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Type \(model.account?.email ?? "your email address") to confirm.").font(.callout)
-                TextField("Email address", text: $model.confirmEmail, prompt: Text(verbatim: model.account?.email ?? ""))
-                    .labelsHidden()
-                    .textContentType(.emailAddress)
-                    .onSubmit(model.request)
-                    .disabled(model.busy)
-                    .airField()
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(status.blockers.enumerated()), id: \.offset) { _, blocker in
-                    Label {
-                        Text(CloudAccountDeletionText.blocker(blocker, in: status)).fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Air.attention)
-                    }
-                    .font(.callout)
-                }
-            }
+        Text(CloudAccountDeletionText.grace(status.graceDays)).fixedSize(horizontal: false, vertical: true)
+        AirFieldRow(title: "Type \(model.account?.email ?? "your email address") to confirm") {
+            TextField("Email address", text: $model.confirmEmail, prompt: Text(verbatim: model.account?.email ?? ""))
+                .textContentType(.emailAddress)
+                .onSubmit(model.request)
+                .disabled(model.busy)
         }
     }
 }

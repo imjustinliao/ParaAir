@@ -6,11 +6,14 @@ import StreamDriveCore
 /// same code renders in the app and in the offscreen snapshot harness.
 struct HomeActions {
     var perform: (HomePresentation.Action) -> Void = { _ in }
+    /// Setup's answer to where the files are: Settings, on that page.
+    var addStorage: (StorageFocus) -> Void = { _ in }
+    /// Settings, on the page a thing is managed on.
+    var openSettings: (SettingsPage) -> Void = { _ in }
     /// A drive row's action, by the row's id (HomePresentation.selectedDriveID or the drive's state folder).
     var drive: (String, HomePresentation.Action) -> Void = { _, _ in }
     var checkAgain: () -> Void = {}
     var showHome: () -> Void = {}
-    var openStorageSettings: () -> Void = {}
     var editAppearance: () -> Void = {}
     var openExtensionSettings: () -> Void = {}
     var chooseStateFolder: () -> Void = {}
@@ -19,7 +22,7 @@ struct HomeActions {
     var credentialTargets: [CredentialTarget] = []
     var refresh: () -> Void = {}
     var quit: () -> Void = {}
-    /// ParaAir Cloud plan actions; they run in Storage Settings, where the plan sheet and errors show.
+    /// ParaAir Cloud plan actions; they run in Settings, where the plan sheet and errors show.
     var billing: (CloudBillingPresentation.Action) -> Void = { _ in }
     /// Sparkle's "Check for Updates…"; nil where the updater isn't available.
     var checkForUpdates: (() -> Void)?
@@ -45,376 +48,504 @@ struct HomeDetails {
 
 // MARK: - Home window
 
+/// One drive at a glance: the plane over its valley, what it is, how it is, and the one thing to do. The words and the
+/// button sit at the bottom and the valley takes whatever room is left, so the window never has an empty part. What needs
+/// attention is one line that opens its own step; everything that is set once lives in Settings.
 struct DriveHomeContent: View {
     let input: HomeInputs
     let details: HomeDetails
-    @Binding var connectAutomatically: Bool
     let actions: HomeActions
-    var loginItem: LoginItemModel?
-    /// Sparkle's automatic check setting; nil hides the toggle.
-    var checkUpdatesAutomatically: Binding<Bool>?
-    /// The snapshot harness opens Advanced to render its controls.
-    var startsWithAdvancedOpen = false
-    @State private var showsAdvanced = false
+    /// ParaAir Cloud's sign-in for setup; without it, setup opens Settings for that too.
+    var cloud: SetupCloud?
+    /// The snapshot harness renders setup's steps without its welcome.
+    var skipsWelcome = false
+    @State private var showsDetails = false
+    @State private var showsAttention = false
+    /// What a sheet's button asked for. It runs once the sheet is gone: it may open another one (Review, the plan), and a
+    /// window presents one at a time.
+    @State private var afterSheet: (() -> Void)?
 
-    private var presentation: HomePresentation { .make(input) }
+    static let width: CGFloat = 400
+    /// More drives than this scroll.
+    private static let listLimit = 4
 
     var body: some View {
-        let presentation = self.presentation
-        let listsDrives = !presentation.drives.isEmpty
-        AirPage {
-            // With several drives the header is ParaAir's, and its status sums them up; one drive's name or icon
-            // would read as if its state were every drive's.
-            VStack(alignment: .leading, spacing: 0) {
-                DriveHeader(name: listsDrives ? "ParaAir" : input.driveName ?? "ParaAir", icon: listsDrives ? nil : details.driveIcon,
-                            status: presentation.status, size: .window)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(presentation.status.detail)
-                        .foregroundStyle(Air.quiet)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 380, alignment: .leading)
-                        .padding(.top, Air.Space.md)
-                        .id(presentation.status.detail)
-                        .airTransition(.words)
-                    if presentation.showsSwitchPicture, let picture = HomeImages.extensionSwitch {
-                        Image(nsImage: picture)
-                            .resizable().aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: 435)
-                            .clipShape(RoundedRectangle(cornerRadius: Air.Radius.inset, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Air.Radius.inset, style: .continuous).strokeBorder(Air.cardEdge))
-                            .padding(.top, Air.Space.lg)
-                            .accessibilityLabel("System Settings, File System Extensions: \(ExtensionSetupGuidance.switchName), switched on")
-                    }
-                    if presentation.showsPrimary {
-                        ActionRow(presentation: presentation, actions: actions, large: true).padding(.top, 20)
-                    }
-                }
-                .padding(.leading, DriveHeader.Size.window.textInset)
-            }
-            .padding(.top, 6)
-
-            if let update = input.updateTitle, let install = actions.checkForUpdates {
-                AirSection { UpdateReadyRow(title: update, install: install) }
-            }
-            if listsDrives {
-                AirSection {
-                    ForEach(presentation.drives) { row in
-                        DriveListRow(row: row, perform: actions.drive)
-                    }
-                } header: {
-                    Text("Drives")
-                }
-            }
-            if !presentation.notices.isEmpty {
-                AirSection {
-                    ForEach(presentation.notices) { NoticeRow(notice: $0, perform: actions.perform) }
-                }
-            }
-            if !presentation.steps.isEmpty {
-                AirSection {
-                    ForEach(presentation.steps) { StepRow(step: $0) }
-                } header: {
-                    Text("Setup")
-                }
-            }
-            if input.hasDrive {
-                AirSection {
-                    LabeledContent("Storage", value: details.storageSummary ?? "Saved storage connection")
-                    if let cloud = input.cloudUsage {
-                        PlanRows(usage: CloudUsagePresentation.make(cloud.workspace, state: cloud.state))
-                        CloudBillingRows(billing: cloud.billing)
-                    }
-                    LabeledContent("In Finder") {
-                        Text(input.mounted ? (details.mountPath ?? "Mounted") : "Not connected")
-                            .font(input.mounted ? .body.monospaced() : .body)
-                            .textSelection(.enabled)
-                    }
-                    AirFlow {
-                        // Not again here when the drive status already leads with choosing a plan.
-                        if let controls = input.cloudUsage?.billing.controls.filter({ $0.action != .choosePlan || presentation.primary.action != .choosePlan }),
-                           !controls.isEmpty {
-                            CloudBillingButtons(controls: controls, allowsProminence: false, perform: actions.billing)
-                        }
-                        Button("Drive Appearance…", action: actions.editAppearance)
-                            .disabled(!details.canEditAppearance)
-                        Button("Storage Settings…", action: actions.openStorageSettings)
-                    }
-                } header: {
-                    // Beside other drives, these details are the selected folder's drive: say which one.
-                    Text(listsDrives ? input.driveName ?? "Drive" : "Drive")
-                        .lineLimit(1).truncationMode(.middle)
-                }
-            }
-            AirSection {
-                Toggle(Self.connectAutomaticallyTitle(listsDrives: listsDrives), isOn: $connectAutomatically)
-                if let loginItem { LoginItemToggle(model: loginItem) }
-                DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                    AdvancedControls(input: input, details: details, actions: actions,
-                                     checkUpdatesAutomatically: checkUpdatesAutomatically)
-                }
+        let presentation = HomePresentation.make(input)
+        let glance = HomeGlance.make(presentation, input)
+        // A Mac with no drive yet, or one whose drive waits for a step before it opens, is being set up; that has its own screens.
+        Group {
+            if presentation.steps.isEmpty, !glance.isNextStep {
+                home(presentation, glance)
+            } else {
+                SetupView(input: input, presentation: presentation, glance: glance, actions: actions, cloud: cloud, skipsWelcome: skipsWelcome)
             }
         }
-        // Rows, notices and sections that come and go settle into place; the state's words blur across.
-        .airAnimation(AirMotion.settle, value: Self.motionKey(presentation))
         .airSurface()
-        .frame(minWidth: 560, minHeight: 520)
-        .onAppear { if startsWithAdvancedOpen { showsAdvanced = true } }
+        .frame(minWidth: 400, minHeight: 520)
+    }
+
+    private func home(_ presentation: HomePresentation, _ glance: HomeGlance) -> some View {
+        let listsDrives = !presentation.drives.isEmpty
+        return VStack(spacing: 0) {
+            AirScene(mood: StatusLabel.mood(presentation.status.tone), planeShare: 0.26)
+                .frame(minHeight: 180, maxHeight: .infinity).airHorizonFade()
+            VStack(spacing: Air.Space.section) {
+                DriveHero(name: listsDrives ? "ParaAir" : input.driveName ?? "ParaAir", icon: listsDrives ? nil : details.driveIcon,
+                          // Every drive's state is on its own row; a summary over them would only say it twice.
+                          showsStatus: !listsDrives || presentation.showsPrimary,
+                          presentation: presentation, glance: glance, actions: actions) { showsDetails = true }
+                if listsDrives { drives(presentation.drives) }
+                attention(glance)
+            }
+            .frame(maxWidth: Self.width)
+            .padding(.horizontal, Air.Space.page)
+            .padding(.top, Air.Space.md)
+            .padding(.bottom, Air.Space.page)
+        }
+        .ignoresSafeArea(edges: .top)
+        .airAnimation(value: Self.motionKey(presentation))
+        .toolbar {
+            // With the title gone, only a spacer keeps the button on the trailing edge.
+            if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) } else { ToolbarItem { Spacer() } }
+            ToolbarItem(placement: .primaryAction) {
+                Button { actions.openSettings(.general) } label: { Label("Settings", systemImage: "gearshape") }.help("Settings")
+            }
+        }
+        .sheet(isPresented: $showsDetails, onDismiss: runAfterSheet) {
+            DetailsSheet(presentation: presentation, glance: glance, actions: actions) { afterSheet = $0 }
+        }
+        .sheet(isPresented: $showsAttention, onDismiss: runAfterSheet) { AttentionSheet(items: glance.items, actions: actions) { afterSheet = $0 } }
+    }
+
+    private func runAfterSheet() {
+        let next = afterSheet
+        afterSheet = nil
+        next?()
+    }
+
+    @ViewBuilder private func drives(_ rows: [HomePresentation.DriveRow]) -> some View {
+        let list = AirRows { ForEach(rows) { DriveListRow(row: $0, perform: actions.drive) } }
+        if rows.count > Self.listLimit {
+            ScrollView { list }.frame(height: CGFloat(Self.listLimit) * 66 + 33).scrollBounceBehavior(.basedOnSize)
+        } else {
+            list
+        }
+    }
+
+    @ViewBuilder private func attention(_ glance: HomeGlance) -> some View {
+        let updates = input.updateTitle != nil && actions.checkForUpdates != nil
+        if !glance.items.isEmpty || updates {
+            AirRows(symbols: true) {
+                if !glance.items.isEmpty {
+                    AttentionLine(items: glance.items) {
+                        if glance.items.count == 1, glance.items[0].pageExplains, let page = glance.items[0].page { actions.openSettings(page) } else { showsAttention = true }
+                    }
+                }
+                if updates { UpdateReadyRow(title: input.updateTitle ?? "", install: actions.checkForUpdates ?? {}) }
+            }
+            .airArrival()
+        }
     }
 
     /// What changes the layout: the status and the lists' members.
     static func motionKey(_ presentation: HomePresentation) -> [String] {
         [presentation.status.title, presentation.status.detail, presentation.primary.title]
             + presentation.drives.map { "\($0.id):\($0.stateTitle)" } + presentation.notices.map(\.id)
-            + presentation.steps.map { "\($0.id):\($0.state)" }
+    }
+}
+
+/// The name, the state, one line at most, and the action, each with room around it.
+private struct DriveHero: View {
+    let name: String
+    let icon: NSImage?
+    let showsStatus: Bool
+    let presentation: HomePresentation
+    let glance: HomeGlance
+    let actions: HomeActions
+    let explain: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Someone's own drive icon sits with the name; the plane above is ParaAir's.
+            if icon != nil { DriveMark(icon: icon, mood: .calm, size: 52).padding(.bottom, Air.Space.lg) }
+            VStack(spacing: 10) {
+                Text(name).airDisplay(Air.Size.hero)
+                    .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.8)
+                if showsStatus { StatusLine(title: glance.title, tone: presentation.status.tone).font(.title3) }
+            }
+            .accessibilityElement(children: .combine)
+            if showsStatus, let line = glance.line {
+                Text(line).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true).padding(.top, Air.Space.sm)
+            }
+            if presentation.showsPrimary {
+                ActionRow(presentation: presentation, actions: actions, explain: glance.more == nil ? nil : explain)
+                    .controlSize(.extraLarge).padding(.top, Air.Space.page)
+            } else if glance.more != nil {
+                AirButton("What’s wrong", label: "Details", action: explain).buttonStyle(.airText).padding(.top, Air.Space.md)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The first thing that needs attention, or how many there are: one line that leads to where it is dealt with.
+private struct AttentionLine: View {
+    let items: [HomeGlance.Item]
+    let open: () -> Void
+
+    var body: some View {
+        let worst = items.first { $0.tone == .problem } ?? items.first { $0.tone == .attention } ?? items[0]
+        Button(action: open) {
+            HStack(spacing: 0) {
+                AirRowSymbol(name: StatusLabel.symbol(worst.tone), color: StatusLabel.color(worst.tone))
+                Text(items.count == 1 ? worst.title : "\(items.count) things need attention")
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Air.Space.md)
+                AirChevron(open: false)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Sheets
+
+/// Why the drive is in this state and how to get it out of it: the picture, the steps, and the button that starts them.
+struct DetailsSheet: View {
+    let presentation: HomePresentation
+    let glance: HomeGlance
+    let actions: HomeActions
+    /// Runs something once this sheet has closed.
+    var then: (@escaping () -> Void) -> Void = { $0() }
+    @Environment(\.dismiss) private var dismiss
+
+    /// The full text; with steps, only what macOS said about this attempt, since the steps are the rest of it.
+    private var explanation: String? {
+        guard !glance.steps.isEmpty else { return glance.more }
+        let said = glance.more?.replacingOccurrences(of: HomeGlance.named(presentation.status.detail), with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return said?.isEmpty == false ? said : nil
     }
 
-    /// The setting connects the selected folder's drive and the drives kept for login alike.
-    static func connectAutomaticallyTitle(listsDrives: Bool) -> String {
-        listsDrives ? "Connect drives when ParaAir opens" : "Connect the drive when ParaAir opens"
+    var body: some View {
+        AirSheet(title: glance.steps.isEmpty ? glance.title : "Let’s get you connected", width: 440) {
+            if presentation.showsSwitchPicture { SwitchPicture() }
+            if !glance.steps.isEmpty {
+                VStack(alignment: .leading, spacing: Air.Space.md) {
+                    ForEach(Array(glance.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "\(index + 1).circle.fill").foregroundStyle(Air.accent).accessibilityLabel("Step \(index + 1)")
+                            Text(step).fixedSize(horizontal: false, vertical: true).help(HomeGlance.named(presentation.status.detail))
+                        }
+                    }
+                }
+            }
+            if let more = explanation {
+                Text(more).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+        } actions: {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            let primary = presentation.primary
+            if presentation.showsPrimary, primary.enabled {
+                let short = HomeGlance.button(primary.action, primary.title)
+                AirButton(primary.title, label: short.label) { then { actions.perform(primary.action) }; dismiss() }
+                    .buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+/// Everything that needs attention, one after another: what it is, why, and its fix.
+struct AttentionSheet: View {
+    let items: [HomeGlance.Item]
+    let actions: HomeActions
+    /// Runs something once this sheet has closed.
+    var then: (@escaping () -> Void) -> Void = { $0() }
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        AirSheet(title: items.count == 1 ? items[0].title : "Needs attention", width: 460) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { AirHairline() }
+                HStack(alignment: .top, spacing: 0) {
+                    AirRowSymbol(name: StatusLabel.symbol(item.tone), color: StatusLabel.color(item.tone)).padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if items.count > 1 || item.more == nil { Text(item.title).fontWeight(.medium).fixedSize(horizontal: false, vertical: true) }
+                        if let more = item.more {
+                            Text(more).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                        fix(item)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        } actions: {
+            Button("Done") { dismiss() }.buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
+        }
+    }
+
+    @ViewBuilder private func fix(_ item: HomeGlance.Item) -> some View {
+        if let action = item.action, let title = item.actionTitle {
+            AirButton(title, label: HomeGlance.button(action, title).label) { then { actions.perform(action) }; dismiss() }.padding(.top, 6)
+        } else if let page = item.page {
+            AirButton("Open \(page.title) in Settings", label: "Manage") { then { actions.openSettings(page) }; dismiss() }.padding(.top, 6)
+        }
     }
 }
 
 // MARK: - Menu bar panel
 
+/// The same drive as a Control Center module: its state, the action it needs, and a row into the window. Its menu holds
+/// Settings, help and Quit. The background is the system's own.
 struct MenuBarPanel: View {
     let input: HomeInputs
     let details: HomeDetails
-    @Binding var connectAutomatically: Bool
     let actions: HomeActions
-    var loginItem: LoginItemModel?
 
     var body: some View {
         let presentation = HomePresentation.make(input)
+        let glance = HomeGlance.make(presentation, input)
         let listsDrives = !presentation.drives.isEmpty
-        VStack(alignment: .leading, spacing: 14) {
-            DriveHeader(name: listsDrives ? "ParaAir" : input.driveName ?? "ParaAir", icon: listsDrives ? nil : details.driveIcon,
-                        status: presentation.status, size: .panel)
-            if let update = input.updateTitle, let install = actions.checkForUpdates {
-                UpdateReadyRow(title: update, install: install, compact: true)
+        let urgent = glance.items.filter { $0.tone == .problem || $0.tone == .attention }
+        VStack(alignment: .leading, spacing: Air.Space.lg) {
+            HStack(spacing: Air.Space.md) {
+                DriveMark(icon: listsDrives ? nil : details.driveIcon, mood: StatusLabel.mood(presentation.status.tone), size: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(listsDrives ? "ParaAir" : input.driveName ?? "ParaAir")
+                        .font(.headline).lineLimit(1).truncationMode(.middle)
+                    if listsDrives, !presentation.showsPrimary {
+                        Text("\(presentation.drives.count) drives").font(.subheadline).foregroundStyle(Air.quiet)
+                    } else {
+                        StatusLine(title: glance.title, tone: glance.isNextStep ? .neutral : presentation.status.tone).font(.subheadline)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: Air.Space.sm)
+                menu
             }
-            if let notice = presentation.notices.first(where: { $0.tone == .problem || $0.tone == .attention }) {
-                NoticeRow(notice: notice, perform: actions.perform).lineLimit(4)
+            if let line = glance.line {
+                Text(line).foregroundStyle(Air.quiet).fixedSize(horizontal: false, vertical: true).help(glance.more ?? "")
             }
-            if presentation.showsPrimary { ActionRow(presentation: presentation, actions: actions, large: false) }
+            if presentation.showsPrimary { ActionRow(presentation: presentation, actions: actions, fills: true).controlSize(.large) }
             if listsDrives {
-                // The list's closing hairline is the panel's rule here.
-                AirRows {
-                    ForEach(presentation.drives) { row in
-                        DriveListRow(row: row, compact: true, perform: actions.drive)
-                    }
-                }
-            } else {
+                VStack(spacing: 14) { ForEach(presentation.drives) { DriveListRow(row: $0, perform: actions.drive) } }
+            }
+            VStack(alignment: .leading, spacing: Air.Space.md) {
                 AirHairline()
-            }
-            HStack(spacing: Air.Space.sm) {
-                Button("Show ParaAir", action: actions.showHome)
-                Button("Storage Settings…", action: actions.openStorageSettings)
-            }
-            .controlSize(.small)
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle(DriveHomeContent.connectAutomaticallyTitle(listsDrives: listsDrives), isOn: $connectAutomatically)
-                if let loginItem { LoginItemToggle(model: loginItem, style: .panel) }
-            }
-            .controlSize(.small)
-            AirHairline()
-            HStack {
-                Menu {
-                    AdvancedMenuItems(input: input, details: details, actions: actions)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("More")
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    }
+                // The window explains it and has its fix; the panel only says it is there.
+                if !urgent.isEmpty { AttentionLine(items: urgent, open: actions.showHome) }
+                if input.updateTitle != nil, let install = actions.checkForUpdates {
+                    UpdateReadyRow(title: input.updateTitle ?? "", install: install)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.airText)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More")
-                Spacer()
-                Button("Quit ParaAir", action: actions.quit).buttonStyle(.airText)
+                Button("Open ParaAir", action: actions.showHome).buttonStyle(.airRow)
+                    .padding(.horizontal, -Air.Space.sm).padding(.vertical, -5)
             }
         }
         .padding(18)
-        .frame(width: 320)
-        .airAnimation(AirMotion.settle, value: DriveHomeContent.motionKey(presentation))
-        .airSurface()
+        .frame(width: 308)
+        .airSurface(paper: false)
+    }
+
+    private var menu: some View {
+        Menu { AppMenuItems(actions: actions) } label: { Image(systemName: "ellipsis").frame(width: 12, height: 12) }
+            .menuStyle(.button)
+            .buttonStyle(.airGlass)
+            .buttonBorderShape(.circle)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More")
+            .help("More")
+    }
+}
+
+/// What is always one click away, from the menu bar panel and from setup.
+struct AppMenuItems: View {
+    let actions: HomeActions
+
+    var body: some View {
+        Button("Settings…", systemImage: "gearshape") { actions.openSettings(.general) }.keyboardShortcut(",")
+        if let check = actions.checkForUpdates { Button("Check for Updates…", systemImage: "arrow.down.circle", action: check) }
+        Divider()
+        Button("Get Help…", systemImage: "questionmark.circle", action: actions.support.getHelp)
+        Button("About ParaAir", systemImage: "info.circle", action: actions.support.showAbout)
+        Divider()
+        Button("Quit ParaAir", action: actions.quit).keyboardShortcut("q")
     }
 }
 
 // MARK: - Shared pieces
 
-/// The drive's name in ink with the sage line the lead plane drew beneath it, its state on a quiet line below, and in
-/// the window the planes in the open paper beside them. When the state changes, the new words come out of a blur.
-private struct DriveHeader: View {
-    enum Size {
-        case window, panel
-        var display: CGFloat { self == .window ? Air.Size.hero : Air.Size.panel }
-        var icon: CGFloat { self == .window ? 46 : 30 }
-        var gap: CGFloat { self == .window ? 16 : 12 }
-        /// Where the text column starts, so what follows the header lines up under the name.
-        var textInset: CGFloat { icon + gap }
-    }
-
-    let name: String
+/// The drive's own icon when someone chose one, else a small window onto the plane and its valley.
+private struct DriveMark: View {
     let icon: NSImage?
-    let status: HomePresentation.Status
-    let size: Size
-
-    var body: some View {
-        HStack(alignment: .top, spacing: size.gap) {
-            Group {
-                if let icon {
-                    Image(nsImage: icon).resizable().scaledToFit()
-                } else {
-                    // With no drive icon, the bare mark stands in, quiet in the flock's greys, so the lead plane in ink and
-                    // sage is the one mark in the header.
-                    ParaAirMark(badge: false, quiet: true).padding(size.icon * 0.08)
-                }
-            }
-            .frame(width: size.icon, height: size.icon)
-            .padding(.top, size == .window ? 4 : 1)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: size == .window ? 11 : 8) {
-                Text(name)
-                    .airDisplay(size.display)
-                    .foregroundStyle(Air.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                    .minimumScaleFactor(0.8)
-                    .airUnderlined()
-                StatusLine(status: status, size: size == .window ? 15 : 13)
-                    .id(status.title)
-                    .airTransition(.words)
-            }
-            Spacer(minLength: 0)
-        }
-        .airFlight(size == .window ? .window : .panel, seed: name, entrance: size == .window)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// The state under the name: the tone's symbol, then the state in the quiet tone, shimmering while work is under way.
-private struct StatusLine: View {
-    let status: HomePresentation.Status
+    let mood: AirScene.Mood
     let size: CGFloat
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: size * 0.4) {
-            Image(systemName: StatusLabel.symbol(status.tone))
-                .font(.system(size: size * 0.9, weight: .semibold))
-                .foregroundStyle(StatusLabel.color(status.tone))
-                .accessibilityHidden(true)
-            Text(status.title)
-                .font(.system(size: size, weight: .medium))
-                .foregroundStyle(Air.quiet)
-                .airShimmer(status.tone == .working)
+        Group {
+            if let icon {
+                Image(nsImage: icon).resizable().scaledToFit()
+            } else {
+                let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                AirScene(mood: mood, tile: true, planeShare: 0.56)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The state: its tone's symbol, or the system's spinner while work is under way, then a few words.
+private struct StatusLine: View {
+    let title: String
+    let tone: HomePresentation.Tone
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if tone == .working {
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+            } else if tone != .neutral {
+                Image(systemName: StatusLabel.symbol(tone))
+                    .imageScale(.small)
+                    .foregroundStyle(StatusLabel.color(tone))
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+            }
+            Text(title).foregroundStyle(Air.quiet).contentTransition(.opacity)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-struct StatusLabel: View {
-    let status: HomePresentation.Status
-
-    var body: some View {
-        Label {
-            Text(status.title).airShimmer(status.tone == .working)
-        } icon: {
-            Image(systemName: Self.symbol(status.tone)).foregroundStyle(Self.color(status.tone))
-        }
-        .font(.callout)
-        .foregroundStyle(Air.quiet)
-    }
-
+/// A tone's symbol, colour and light.
+enum StatusLabel {
     static func symbol(_ tone: HomePresentation.Tone) -> String {
         switch tone {
         case .good: return "checkmark.circle.fill"
         case .working: return "clock.fill"
         case .attention: return "exclamationmark.triangle.fill"
-        case .problem: return "xmark.octagon.fill"
-        case .neutral: return "circle.dashed"
+        case .problem: return "exclamationmark.octagon.fill"
+        case .neutral: return "info.circle"
         }
     }
 
     static func color(_ tone: HomePresentation.Tone) -> Color {
         switch tone {
         case .good: return Air.good
-        case .working: return Air.quiet
+        case .working, .neutral: return Air.quiet
         case .attention: return Air.attention
         case .problem: return Air.problem
-        case .neutral: return Air.quiet
+        }
+    }
+
+    static func mood(_ tone: HomePresentation.Tone) -> AirScene.Mood {
+        switch tone {
+        case .good: return .good
+        case .working, .neutral: return .calm
+        case .attention: return .attention
+        case .problem: return .problem
         }
     }
 }
 
-private struct ActionRow: View {
+/// The one main action, and at most one beside it. `fills` spreads them over the panel's width. After a mount that failed,
+/// trying again leads, and the fix (System Settings, step by step) is the action beside it.
+struct ActionRow: View {
     let presentation: HomePresentation
     let actions: HomeActions
-    let large: Bool
+    var fills = false
+    /// Opens the details sheet, where the screen has one.
+    var explain: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                actions.perform(presentation.primary.action)
-            } label: {
-                Text(presentation.primary.title)
-            }
-            .buttonStyle(.airProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(!presentation.primary.enabled)
-            if presentation.primary.busy {
-                ProgressView().controlSize(.small).accessibilityLabel(presentation.status.title)
-            }
-            if presentation.offersCheckAgain {
-                Button("Check Again", action: actions.checkAgain)
-            }
-            if presentation.offersTryAgain {
-                Button("Try Again") { actions.perform(.connectDrive) }
-                    .controlSize(large ? .large : .regular)
-            }
-            if presentation.offersOpenInFinder {
-                Button("Open in Finder") { actions.perform(.openInFinder) }
+        if presentation.offersTryAgain { retry } else { actionsFor(presentation.primary) }
+    }
+
+    private var retry: some View {
+        AirGlassGroup {
+            HStack(spacing: 10) {
+                AirButton("Try Again", label: "Retry", symbol: "arrow.clockwise", fills: fills) { actions.perform(.connectDrive) }
+                    .buttonStyle(.airProminent).keyboardShortcut(.defaultAction)
+                if let explain {
+                    AirButton("Show how to fix it", label: "Fix", symbol: "wrench.and.screwdriver", fills: fills, action: explain).buttonStyle(.airGlass)
+                } else {
+                    let short = HomeGlance.button(presentation.primary.action, presentation.primary.title)
+                    AirButton(presentation.primary.title, label: "Settings", symbol: short.symbol, fills: fills) { actions.perform(presentation.primary.action) }
+                        .buttonStyle(.airGlass)
+                }
             }
         }
-        .controlSize(large ? .large : .regular)
+    }
+
+    @ViewBuilder private func actionsFor(_ primary: HomePresentation.Primary) -> some View {
+        // Under way, the state above already says so with a spinner: a disabled button would only repeat it.
+        if primary.enabled || presentation.offersCheckAgain || presentation.offersOpenInFinder {
+            AirGlassGroup {
+                HStack(spacing: 10) {
+                    if primary.enabled {
+                        let short = HomeGlance.button(primary.action, primary.title)
+                        AirButton(primary.title, label: short.label, symbol: short.symbol, fills: fills) { actions.perform(primary.action) }
+                            .buttonStyle(.airProminent)
+                            .keyboardShortcut(.defaultAction)
+                    }
+                    Group {
+                        if presentation.offersCheckAgain {
+                            AirButton("Check Again", label: "Check", symbol: "arrow.clockwise", fills: fills, action: actions.checkAgain)
+                        }
+                        if presentation.offersOpenInFinder {
+                            AirButton("Open in Finder", label: "Open", symbol: "folder", fills: fills) { actions.perform(.openInFinder) }
+                        }
+                        if let explain, !presentation.offersCheckAgain, !presentation.offersOpenInFinder {
+                            AirButton("Why, and what to do", label: "Details", fills: fills, action: explain)
+                        }
+                    }
+                    .buttonStyle(.airGlass)
+                }
+            }
+        }
     }
 }
 
-/// One drive: its Finder name and storage, its state, and the one action that state needs. In the window the state and
-/// the action sit in fixed columns, so they line up from row to row whatever the names; the menu bar panel puts the
-/// state under the name.
-struct DriveListRow: View {
-    let row: HomePresentation.DriveRow
-    var compact = false
-    let perform: (String, HomePresentation.Action) -> Void
-    @State private var confirmingRemoval = false
+/// Opens an explanation in place.
+struct MoreButton: View {
+    let title: String
+    @Binding var open: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: compact ? 3 : 2) {
-                Text(row.name).fontWeight(.medium).foregroundStyle(Air.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                if compact {
-                    stateLabel.font(.caption)
-                } else {
-                    Text(row.storage).font(.caption).foregroundStyle(Air.quiet)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            if !compact {
-                stateLabel.font(.callout).frame(width: 128, alignment: .leading)
-            }
-            action.frame(width: compact ? nil : 132, alignment: .trailing)
-            if !compact {
-                // A fixed column, so the actions line up whether or not a row can be removed.
-                more.frame(width: 22)
-            }
+        Button { withAnimation(reduceMotion ? nil : AirMotion.settle) { open.toggle() } } label: {
+            HStack(spacing: 5) { Text(title); AirChevron(open: open) }
         }
-        .airTransition(.item)
+        .buttonStyle(.airText)
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+    }
+}
+
+/// One drive: its name, its state, and the one action that state needs. Why it needs attention opens from its state; where it
+/// is stored is its tooltip and in its menu.
+struct DriveListRow: View {
+    let row: HomePresentation.DriveRow
+    let perform: (String, HomePresentation.Action) -> Void
+    @State private var confirmingRemoval = false
+    @State private var showsIssue = false
+
+    var body: some View {
+        HStack(spacing: Air.Space.md) {
+            VStack(alignment: .leading, spacing: Air.Space.xs) {
+                Text(row.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                state
+            }
+            .help(row.storage)
+            Spacer(minLength: Air.Space.sm)
+            action
+        }
+        .airArrival()
         .accessibilityElement(children: .contain)
         .contextMenu {
+            Text(row.storage)
             if row.removable { Button("Remove from List…") { confirmingRemoval = true } }
         }
         .confirmationDialog("Remove \(row.name) from ParaAir?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
@@ -426,227 +557,80 @@ struct DriveListRow: View {
         }
     }
 
-    @ViewBuilder private var more: some View {
+    @ViewBuilder private var state: some View {
+        let line = StatusLine(title: row.stateTitle, tone: row.tone).font(.subheadline).lineLimit(1)
+        if let issue = row.issue {
+            Button { showsIssue = true } label: {
+                HStack(spacing: 5) { line; AirChevron(open: false) }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows why")
+            .popover(isPresented: $showsIssue, arrowEdge: .bottom) {
+                Text(HomeGlance.named(issue)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(18).frame(width: 280, alignment: .leading)
+            }
+        } else {
+            line
+        }
+    }
+
+    @ViewBuilder private var action: some View {
         if row.removable {
             Menu {
                 Button("Remove from List…") { confirmingRemoval = true }
             } label: {
                 Image(systemName: "ellipsis")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .menuStyle(.button).buttonStyle(.airText).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("More for \(row.name)")
-            .help("More for \(row.name)")
-        } else {
-            Color.clear.frame(height: 1).accessibilityHidden(true)
         }
-    }
-
-    private var stateLabel: some View {
-        Label {
-            Text(row.stateTitle).airShimmer(row.state == .connecting)
-        } icon: {
-            Image(systemName: StatusLabel.symbol(row.tone)).foregroundStyle(StatusLabel.color(row.tone))
-        }
-        .foregroundStyle(Air.quiet)
-        .lineLimit(1)
-    }
-
-    @ViewBuilder private var action: some View {
         if let action = row.action, let title = row.actionTitle {
-            let button = Button(title) { perform(row.id, action) }
-                .controlSize(.small)
-                .disabled(!row.enabled)
-            if row.switchesFolder {
-                button.help("Shows \(row.name)’s state folder in ParaAir, then opens Storage Settings.")
-            } else {
-                button
+            Group {
+                if action == .openInFinder {
+                    Button { perform(row.id, action) } label: { Image(systemName: "folder") }
+                        .buttonBorderShape(.circle)
+                        .help(title)
+                } else {
+                    Button(HomeGlance.button(action, title).label) { perform(row.id, action) }
+                        .help(row.switchesFolder ? "Shows \(row.name)’s state folder in ParaAir, then opens Settings." : title)
+                }
             }
-        } else if row.state == .connecting {
-            ProgressView().controlSize(.small).accessibilityLabel("\(row.name) is connecting")
+            .accessibilityLabel("\(title): \(row.name)")
+            .controlSize(.small)
+            .disabled(!row.enabled)
         }
     }
 }
 
-/// A gentle update reminder: the update a scheduled check found, and the button that brings
-/// Sparkle's install window to the front.
+/// A gentle update reminder: the update a scheduled check found, and the button that brings Sparkle's install window to
+/// the front.
 struct UpdateReadyRow: View {
     let title: String
     let install: () -> Void
-    var compact = false
 
     var body: some View {
-        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-        layout {
-            Label {
-                Text("\(title) is ready to install.").fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Air.good)
-            }
-            .font(.callout)
-            if !compact { Spacer(minLength: 0) }
-            Button("Install Update…", action: install)
-                .controlSize(.small)
+        HStack(spacing: 0) {
+            AirRowSymbol(name: "arrow.down.circle.fill", color: Air.good)
+            Text("Update available").help("\(title) is ready to install.")
+            Spacer(minLength: 0)
+            AirButton("Install \(title)", label: "Update", action: install).controlSize(.small)
         }
-        .airTransition(.item)
+        .airArrival()
         .accessibilityElement(children: .contain)
     }
 }
 
+/// A full notice, for the settings screens, where someone came to read it.
 struct NoticeRow: View {
     let notice: HomePresentation.Notice
-    /// Runs the notice's action; without it the button is hidden.
-    var perform: ((HomePresentation.Action) -> Void)?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Label {
-                Text(notice.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            } icon: {
-                Image(systemName: notice.tone == .neutral ? "info.circle" : StatusLabel.symbol(notice.tone))
-                    .foregroundStyle(StatusLabel.color(notice.tone))
-            }
-            if let action = notice.action, let title = notice.actionTitle, let perform {
-                Spacer(minLength: 0)
-                Button(title) { perform(action) }.controlSize(.small)
-            }
+        Label {
+            Text(notice.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        } icon: {
+            Image(systemName: StatusLabel.symbol(notice.tone)).foregroundStyle(StatusLabel.color(notice.tone))
         }
         .font(.callout)
-        .foregroundStyle(Air.ink)
-        .airTransition(.item)
-    }
-}
-
-/// The plan size, then the used figure and its meter, set like every other Drive row. Rows appear
-/// only when `/v1/me` supplied the values, so a failed summary never shows as zero.
-private struct PlanRows: View {
-    let usage: CloudUsagePresentation
-
-    var body: some View {
-        if let plan = usage.planSize {
-            LabeledContent {
-                Text(plan).monospacedDigit()
-            } label: {
-                Text("Plan")
-                if let scope = usage.scopeLine { Text(scope) }
-            }
-        }
-        if let used = usage.usedSize {
-            LabeledContent("Used") {
-                HStack(spacing: 10) {
-                    if let fraction = usage.fraction {
-                        AirMeter(fraction: fraction, tone: fraction >= 1 ? Air.attention : Air.ink)
-                            .frame(width: 120)
-                    }
-                    Text(used).monospacedDigit().frame(minWidth: 64, alignment: .trailing)
-                }
-            }
-        }
-    }
-}
-
-/// One setup step, numbered like a list of steps on the website: the number, the step and its note, and a mark for
-/// where the step stands.
-private struct StepRow: View {
-    let step: HomePresentation.Step
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Air.Space.lg) {
-            Text(String(format: "%02d", step.id))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(Air.quiet)
-                .frame(width: 20, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(step.title)
-                    .font(.system(size: 14, weight: step.state == .current ? .medium : .regular))
-                    .tracking(-0.1)
-                    .foregroundStyle(step.state == .upcoming ? Air.quiet : Air.ink)
-                Text(step.detail).font(.callout).foregroundStyle(Air.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            Group {
-                switch step.state {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Air.good)
-                case .current: Image(systemName: "arrow.right.circle.fill").foregroundStyle(Air.ink)
-                case .upcoming: Image(systemName: "circle").foregroundStyle(Air.quiet.opacity(0.6))
-                }
-            }
-            .font(.system(size: 15))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(step.state == .done ? "Done" : step.state == .current ? "Next step" : "Not yet")
-    }
-}
-
-private struct AdvancedControls: View {
-    let input: HomeInputs
-    let details: HomeDetails
-    let actions: HomeActions
-    var checkUpdatesAutomatically: Binding<Bool>?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            AirFlow {
-                Button("File System Extension Settings…", action: actions.openExtensionSettings)
-                if input.mounted { Button("Add to Finder Sidebar", action: actions.addToSidebar) }
-            }
-            AirFlow {
-                Button("Choose State Folder…", action: actions.chooseStateFolder)
-                    .disabled(!details.canChangeStateFolder)
-                ForEach(actions.credentialTargets) { target in
-                    Button(actions.credentialTargets.count > 1 ? "Metadata Credential for \(target.id)…" : "Metadata Credential…",
-                           action: target.action)
-                }
-            }
-            LabeledContent("State folder") {
-                Text(details.stateFolder).font(.caption.monospaced()).textSelection(.enabled)
-                    .lineLimit(2).truncationMode(.middle)
-            }
-            if let backup = input.indexBackup {
-                LabeledContent("Index backup") { Text(backup.value).textSelection(.enabled) }
-            }
-            LabeledContent("Version") {
-                HStack(spacing: 10) {
-                    Text(details.version).monospacedDigit().textSelection(.enabled)
-                    if let check = actions.checkForUpdates { Button("Check for Updates…", action: check).controlSize(.small) }
-                }
-            }
-            if let checkUpdatesAutomatically {
-                Toggle("Check for updates automatically", isOn: checkUpdatesAutomatically)
-            }
-            SupportButtons(actions: actions.support)
-        }
-        .controlSize(.small)
-    }
-}
-
-private struct AdvancedMenuItems: View {
-    let input: HomeInputs
-    let details: HomeDetails
-    let actions: HomeActions
-
-    var body: some View {
-        Button("Refresh Status", action: actions.refresh)
-        if let check = actions.checkForUpdates { Button("Check for Updates…", action: check) }
-        Button("File System Extension Settings…", action: actions.openExtensionSettings)
-        if input.mounted { Button("Add to Finder Sidebar", action: actions.addToSidebar) }
-        if input.hasDrive {
-            Button("Drive Appearance…", action: actions.editAppearance).disabled(!details.canEditAppearance)
-        }
-        AppearanceMenu()
-        Divider()
-        Button("Choose State Folder…", action: actions.chooseStateFolder).disabled(!details.canChangeStateFolder)
-        ForEach(actions.credentialTargets) { target in
-            Button(actions.credentialTargets.count > 1 ? "Metadata Credential for \(target.id)…" : "Metadata Credential…",
-                   action: target.action)
-        }
-        Divider()
-        Button("Get Help…", action: actions.support.getHelp)
-        Button("About ParaAir", action: actions.support.showAbout)
+        .airArrival()
     }
 }
 

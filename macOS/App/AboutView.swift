@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// About ParaAir: the planes in the sky above the name, the sage line under it, the version and build, the legal
-/// pages, and Get Help… and Copy Diagnostics. It replaces the standard panel and shows the same facts.
+/// About ParaAir: the plane over its valley, the version and build, the legal pages, and Get Help… and Copy Diagnostics. It
+/// replaces the standard panel and shows the same facts.
 struct AboutView: View {
     var version = AppVersionText.current
     var support = SupportActions.live()
@@ -12,28 +12,25 @@ struct AboutView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: 150).airSky()
-            VStack(spacing: 6) {
-                Text("ParaAir").airDisplay(Air.Size.hero).foregroundStyle(Air.ink).airUnderlined()
-                Text(version.title).font(.system(size: 15, weight: .medium)).foregroundStyle(Air.quiet)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
+            AirScene(mood: .good, planeShare: 0.34).frame(height: 190).airHorizonFade()
+            VStack(spacing: Air.Space.xs) {
+                Text("ParaAir").airDisplay(Air.Size.hero)
+                Text(version.title).foregroundStyle(Air.quiet).multilineTextAlignment(.center)
                 if let build = version.build {
-                    Text("Build \(build)").font(.callout).monospacedDigit().foregroundStyle(Air.quiet)
+                    Text("Build \(build)").font(.callout).monospacedDigit().foregroundStyle(.tertiary)
                         .textSelection(.enabled)
                 }
             }
             .accessibilityElement(children: .combine)
             LegalLinksRow(pages: Self.pages)
                 .padding(.top, 24)
-            SupportButtons(actions: support, showsAbout: false, centered: true)
+            SupportButtons(actions: support)
                 .controlSize(.small)
                 .padding(.top, 18)
                 .padding(.horizontal, 24)
         }
-        .airFlight(.about, seed: "ParaAir")
-        .padding(.bottom, 30)
-        .frame(width: 360)
+        .padding(.bottom, 28)
+        .frame(width: 320)
         .airSurface()
     }
 }

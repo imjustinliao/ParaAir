@@ -201,37 +201,24 @@ enum SupportDiagnosticsCollector {
     }
 }
 
-/// Get Help…, Copy Diagnostics and, outside the About window, About ParaAir, with a line saying what copying did.
-struct SupportButtons: View {
+/// Copy Diagnostics as a row: what it is for, its button, and what copying did.
+struct DiagnosticsRow: View {
     enum CopyState: Equatable { case idle, working, copied, failed }
 
     let actions: SupportActions
-    var showsAbout = true
-    var centered = false
     @State private var copy: CopyState = .idle
 
     var body: some View {
-        VStack(alignment: centered ? .center : .leading, spacing: 6) {
-            if centered {
-                HStack(spacing: 10) { buttons }
-            } else {
-                AirFlow { buttons }
+        LabeledContent {
+            AirButton("Copy diagnostics for support", label: copy == .copied ? "Copied" : "Copy") {
+                copy = .working
+                Task { @MainActor in copy = await actions.copyDiagnostics() ? .copied : .failed }
             }
-            if let line = Self.line(copy) {
-                Text(line).font(.caption).foregroundStyle(Air.quiet).multilineTextAlignment(centered ? .center : .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .disabled(copy == .working)
+        } label: {
+            Text("Diagnostics")
+            Text(Self.line(copy) ?? "Details that help support find a problem.")
         }
-    }
-
-    @ViewBuilder private var buttons: some View {
-        Button("Get Help…", action: actions.getHelp)
-        Button("Copy Diagnostics") {
-            copy = .working
-            Task { @MainActor in copy = await actions.copyDiagnostics() ? .copied : .failed }
-        }
-        .disabled(copy == .working)
-        if showsAbout { Button("About ParaAir", action: actions.showAbout) }
     }
 
     static func line(_ state: CopyState) -> String? {
@@ -240,6 +227,28 @@ struct SupportButtons: View {
         case .working: return "Collecting diagnostics…"
         case .copied: return "Diagnostics copied, without file names, keys or other people’s addresses. Paste them into your email to support."
         case .failed: return "Diagnostics couldn’t be copied."
+        }
+    }
+}
+
+/// Help and Copy Diagnostics in the About window.
+struct SupportButtons: View {
+    let actions: SupportActions
+    @State private var copy: DiagnosticsRow.CopyState = .idle
+
+    var body: some View {
+        VStack(spacing: Air.Space.sm) {
+            HStack(spacing: 10) {
+                AirButton("Email ParaAir support", label: "Help", symbol: "questionmark.circle", action: actions.getHelp)
+                AirButton("Copy diagnostics for support", label: "Diagnostics", symbol: "doc.on.doc") {
+                    copy = .working
+                    Task { @MainActor in copy = await actions.copyDiagnostics() ? .copied : .failed }
+                }
+                .disabled(copy == .working)
+            }
+            if let line = DiagnosticsRow.line(copy) {
+                Text(line).font(.callout).foregroundStyle(Air.quiet).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
